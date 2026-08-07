@@ -1,0 +1,28 @@
+# Development/runtime dependencies needed to work on the Shelly custom
+# integration outside of a full Home Assistant checkout.
+#
+# homeassistant pulls in the core platform so that `homeassistant.*` imports
+# used by this integration resolve, and lets you run a real HA instance
+# locally with `hass -c config` for manual testing.
+homeassistant==2026.8.0
+
+# Integration-specific requirement, taken from custom_components/shelly/manifest.json.
+aioshelly==13.29.0
+
+# Requirements of the "bluetooth", "http" and "network" components listed in
+# manifest.json's "dependencies". Home Assistant normally installs these
+# on-demand at runtime; they're pinned here so the integration can be
+# imported/validated outside of a full HA installation.
+bleak==3.0.2
+bleak-retry-connector==4.6.3
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+bluetooth-data-tools==1.29.18
+dbus-fast==5.0.22
+habluetooth==6.26.5
+aiousbwatcher==1.1.2
+serialx==1.8.2
+ifaddr==0.2.0
+
+# Linting (matches the tool used by Home Assistant core).
+ruff==0.16.2
