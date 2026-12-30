@@ -4,10 +4,12 @@ Core's tests are kept in separate files so they can be updated from upstream.
 """
 
 from copy import deepcopy
+from functools import partial
 from typing import Any
 from unittest.mock import Mock
 
 from aioshelly.exceptions import DeviceConnectionError, RpcCallError
+from aioshelly.rpc_device import RpcDevice
 import pytest
 
 from homeassistant.components.shelly.const import DOMAIN
@@ -17,11 +19,20 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_registry import EntityRegistry
 
+from pytest_homeassistant.common import async_load_json_object_fixture
+
 from . import MOCK_MAC, get_entity, init_integration
 
-from tests.common import async_load_json_object_fixture
-
 UI_COMPONENTS = [("powerstrip_ui", "POWERSTRIP_UI"), ("plugs_ui", "PLUGS_UI")]
+
+
+@pytest.fixture(autouse=True)
+def real_setters(mock_rpc_device: Mock) -> None:
+    """Send the typed aioshelly setters through call_rpc to check the RPC calls."""
+    for name in ("switch_setconfig", "plugs_ui_setconfig", "powerstrip_ui_setconfig"):
+        setattr(
+            mock_rpc_device, name, partial(getattr(RpcDevice, name), mock_rpc_device)
+        )
 
 
 async def _setup(
@@ -82,11 +93,15 @@ WRITES = [
         + (_switch_config(**{key: state == "on"}),)
         for key in (
             "autorecover_voltage_errors",
-            "in_locked",
             "auto_on",
             "auto_off",
             "reverse",
         )
+        for state in ("on", "off")
+    ),
+    *(
+        ("switch", "switch:0-switch_in_locked", f"turn_{state}", {})
+        + (_switch_config(in_locked=state == "on"),)
         for state in ("on", "off")
     ),
     *(
@@ -202,7 +217,7 @@ async def test_write_errors(
         ("number", "switch:0-switch_auto_on_delay", "60.0"),
         ("number", "switch:0-switch_auto_off_delay", "60.0"),
         ("switch", "switch:0-autorecover_voltage_errors", "off"),
-        ("switch", "switch:0-in_locked", "off"),
+        ("switch", "switch:0-switch_in_locked", "off"),
         ("switch", "switch:0-auto_on", "off"),
         ("switch", "switch:0-auto_off", "off"),
         ("switch", "switch:0-reverse", "off"),
@@ -234,7 +249,7 @@ async def test_output_state(
         ("number", "switch:0-switch_undervoltage_limit"),
         ("number", "switch:0-switch_current_limit"),
         ("switch", "switch:0-autorecover_voltage_errors"),
-        ("switch", "switch:0-in_locked"),
+        ("switch", "switch:0-switch_in_locked"),
         ("switch", "switch:0-reverse"),
     ],
 )
@@ -338,7 +353,7 @@ async def test_initial_state_options(
         ),
         (
             "select",
-            "leds_mode",
+            "led_mode",
             "select_option",
             {"option": "power"},
             {"leds": {"mode": "power"}},
@@ -594,6 +609,7 @@ SWITCH_ONLY_ENTITIES = [
     ("select", "initial_state"),
     ("switch", "autorecover_voltage_errors"),
     ("switch", "in_locked"),
+    ("switch", "switch_in_locked"),
     ("switch", "auto_on"),
     ("switch", "auto_off"),
     ("switch", "reverse"),
@@ -620,13 +636,68 @@ async def test_cover_has_no_switch_settings(
     )
     for key in ("shelly", "status", "config"):
         monkeypatch.setattr(mock_rpc_device, key, data[key])
+    entry = await init_integration(hass, gen=3, skip_setup=True)
     # Entities registered by version 0.1.0
     for domain, key in SWITCH_ONLY_ENTITIES:
-        entity_registry.async_get_or_create(
-            domain, DOMAIN, f"{MOCK_MAC}-cover:0-{key}"
-        )
+        if key != "switch_in_locked":
+            entity_registry.async_get_or_create(
+                domain, DOMAIN, f"{MOCK_MAC}-cover:0-{key}", config_entry=entry
+            )
 
-    await init_integration(hass, gen=3)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
     for domain, key in SWITCH_ONLY_ENTITIES:
         assert get_entity(hass, domain, f"cover:0-{key}") is None, key
+
+
+@pytest.mark.parametrize(
+    ("domain", "old", "new"),
+    [
+        ("switch", "switch:0-in_locked", "switch:0-switch_in_locked"),
+        (
+            "select",
+            "plugs_ui-plugs_ui_leds_mode",
+            "plugs_ui-plugs_ui_led_mode",
+        ),
+        (
+            "select",
+            "powerstrip_ui-powerstrip_ui_leds_mode",
+            "powerstrip_ui-powerstrip_ui_led_mode",
+        ),
+    ],
+)
+async def test_migrate_to_core_entities(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    domain: str,
+    old: str,
+    new: str,
+) -> None:
+    """Test entities of older fork versions keep their entity id."""
+    data = deepcopy(
+        await async_load_json_object_fixture(hass, "power_strip_gen4.json", DOMAIN)
+    )
+    data["config"]["switch:0"]["in_locked"] = False
+    if new.startswith("plugs_ui"):
+        for part in ("config", "status"):
+            data[part]["plugs_ui"] = data[part].pop("powerstrip_ui")
+    for key in ("shelly", "status", "config"):
+        monkeypatch.setattr(mock_rpc_device, key, data[key])
+    entry = await init_integration(hass, gen=4, skip_setup=True)
+    entity_id = entity_registry.async_get_or_create(
+        domain,
+        DOMAIN,
+        f"{MOCK_MAC}-{old}",
+        suggested_object_id="my_automations_use_this",
+        config_entry=entry,
+    ).entity_id
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert get_entity(hass, domain, old) is None
+    assert get_entity(hass, domain, new) == entity_id
+    assert hass.states.get(entity_id).state != "unavailable"

@@ -45,3 +45,6 @@ home-assistant.log*
 *.swp
 .DS_Store
 Thumbs.db
+
+# Created by the Home Assistant test helpers
+tests/testing_config/

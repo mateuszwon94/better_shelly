@@ -1,7 +1,12 @@
 # Test dependencies. Home Assistant tests do not run natively on Windows: use Linux or WSL.
-# 0.13.354 pins homeassistant==2026.8.0, the version this fork is based on.
+# pytest-homeassistant comes from the Core repository and must match its version.
 -r requirements_dev.txt
-pytest-homeassistant-custom-component==0.13.354
+pytest-homeassistant[bluetooth,infrared] @ https://github.com/home-assistant/core/archive/refs/tags/2026.12.4.tar.gz#subdirectory=packages/pytest-homeassistant
 # Needed by Core's tests: frontend for logbook, PySwitchbot for bluetooth discovery.
-home-assistant-frontend==20260729.5
-PySwitchbot==2.3.0
+home-assistant-frontend==20261125.7
+PySwitchbot==3.8.4
+# Used by Core's tests.
+pytest-unordered==0.8.0
+# Components used by the Shelly camera and media platforms.
+PyTurboJPEG==1.8.3
+ha-ffmpeg==3.2.2

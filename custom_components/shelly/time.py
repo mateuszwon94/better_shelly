@@ -59,48 +59,45 @@ class RpcLedNightModeTime(ShellyRpcAttributeEntity, TimeEntity):
         index = self.entity_description.active_between_index
         active_between[index] = f"{value.hour:02d}:{value.minute:02d}"
 
-        method = (
-            "PLUGS_UI.SetConfig"
-            if self.key == "plugs_ui"
-            else "POWERSTRIP_UI.SetConfig"
-        )
-        await self.call_rpc(
-            method,
-            {"config": {"leds": {"night_mode": {"active_between": active_between}}}},
-        )
+        setconfig = getattr(self.coordinator.device, f"{self.key}_setconfig")
+        await setconfig({"leds": {"night_mode": {"active_between": active_between}}})
         await self.async_refresh_config()
 
 
-RPC_TIMES: Final = {
-    "plugs_ui_night_mode_start_time": RpcTimeDescription(
-        key="plugs_ui",
+RPC_TIMES: Final = (
+    RpcTimeDescription(
+        key="plugs_ui_night_mode_start_time",
+        components=("plugs_ui",),
         translation_key="night_mode_start_time",
         entity_category=EntityCategory.CONFIG,
         active_between_index=0,
         entity_class=RpcLedNightModeTime,
     ),
-    "plugs_ui_night_mode_end_time": RpcTimeDescription(
-        key="plugs_ui",
+    RpcTimeDescription(
+        key="plugs_ui_night_mode_end_time",
+        components=("plugs_ui",),
         translation_key="night_mode_end_time",
         entity_category=EntityCategory.CONFIG,
         active_between_index=1,
         entity_class=RpcLedNightModeTime,
     ),
-    "powerstrip_ui_night_mode_start_time": RpcTimeDescription(
-        key="powerstrip_ui",
+    RpcTimeDescription(
+        key="powerstrip_ui_night_mode_start_time",
+        components=("powerstrip_ui",),
         translation_key="night_mode_start_time",
         entity_category=EntityCategory.CONFIG,
         active_between_index=0,
         entity_class=RpcLedNightModeTime,
     ),
-    "powerstrip_ui_night_mode_end_time": RpcTimeDescription(
-        key="powerstrip_ui",
+    RpcTimeDescription(
+        key="powerstrip_ui_night_mode_end_time",
+        components=("powerstrip_ui",),
         translation_key="night_mode_end_time",
         entity_category=EntityCategory.CONFIG,
         active_between_index=1,
         entity_class=RpcLedNightModeTime,
     ),
-}
+)
 
 
 async def async_setup_entry(

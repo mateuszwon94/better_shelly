@@ -1,9 +1,11 @@
 """Select for Shelly."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from aioshelly.const import RPC_GENERATIONS
+from aioshelly.rpc_device import RpcDevice
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
@@ -27,6 +29,7 @@ from .utils import (
     get_device_entry_gen,
     get_rpc_switch_button_ui_key,
     get_virtual_component_ids,
+    is_rpc_ledstrip_control_available,
     is_view_for_platform,
 )
 
@@ -37,7 +40,7 @@ PARALLEL_UPDATES = 0
 class RpcSelectDescription(RpcEntityDescription, SelectEntityDescription):
     """Class to describe a RPC select entity."""
 
-    method: str
+    method: Callable[[RpcDevice, int, str], Awaitable[Any]]
 
 
 class RpcSelect(ShellyRpcAttributeEntity, SelectEntity):
@@ -72,15 +75,10 @@ class RpcSelect(ShellyRpcAttributeEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the value."""
-        method = getattr(self.coordinator.device, self.entity_description.method)
-
-        if TYPE_CHECKING:
-            assert method is not None
-
         if self.reversed_option_map:
-            await method(self._id, self.reversed_option_map[option])
-        else:
-            await method(self._id, option)
+            option = self.reversed_option_map[option]
+
+        await self.entity_description.method(self.coordinator.device, self._id, option)
 
 
 class RpcCuryModeSelect(RpcSelect):
@@ -99,6 +97,59 @@ class RpcCuryModeSelect(RpcSelect):
         return self.attribute_value
 
 
+class RpcLedStripPaletteSelect(RpcSelect):
+    """Represent a RPC LED strip palette select entity."""
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcSelectDescription,
+    ) -> None:
+        """Initialize select."""
+        super().__init__(coordinator, key, attribute, description)
+
+        palettes = coordinator.config_entry.runtime_data.rpc_ledstrip_palettes
+
+        if TYPE_CHECKING:
+            assert palettes is not None
+
+        self._attr_options = list(palettes)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if entity is available."""
+        if TYPE_CHECKING:
+            assert self.entity_description.sub_key is not None
+
+        return super().available and is_rpc_ledstrip_control_available(
+            self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects,
+            self.status,
+            self.entity_description.sub_key,
+        )
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        if TYPE_CHECKING:
+            assert isinstance(self.attribute_value, str)
+
+        return self.attribute_value
+
+
+class RpcUiLedModeSelect(RpcSelect):
+    """Represent a RPC select entity for the plug/power strip LED mode."""
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        return cast(str, self.coordinator.device.config[self.key]["leds"]["mode"])
+
+
 class RpcSwitchConfigSelect(RpcSelect):
     """Represent a RPC select entity backed by the Switch component config."""
 
@@ -114,10 +165,7 @@ class RpcSwitchConfigSelect(RpcSelect):
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the value."""
-        await self.call_rpc(
-            "Switch.SetConfig",
-            {"id": self._id, "config": {self.entity_description.sub_key: option}},
-        )
+        await self.entity_description.method(self.coordinator.device, self._id, option)
         await self.async_refresh_config()
 
 
@@ -144,7 +192,7 @@ class RpcInitialStateSelect(RpcSwitchConfigSelect):
         return options
 
 
-class RpcButtonModeSelect(RpcSelect):
+class RpcButtonModeSelect(RpcSwitchConfigSelect):
     """Represent a RPC select entity for a switch's physical button mode."""
 
     @property
@@ -157,86 +205,21 @@ class RpcButtonModeSelect(RpcSelect):
 
         return config[ui_key]["controls"][self.key].get("in_mode")
 
-    @rpc_call
-    @override
-    async def async_select_option(self, option: str) -> None:
-        """Change the value."""
-        config = self.coordinator.device.config
-        if (ui_key := get_rpc_switch_button_ui_key(config, self.key)) is None:
-            return
 
-        method = (
-            "PLUGS_UI.SetConfig" if ui_key == "plugs_ui" else "POWERSTRIP_UI.SetConfig"
-        )
-        await self.call_rpc(
-            method, {"config": {"controls": {self.key: {"in_mode": option}}}}
-        )
-        await self.async_refresh_config()
+async def _async_set_button_mode(device: RpcDevice, id_: int, option: str) -> None:
+    """Set the button mode in the UI component which owns the button."""
+    key = f"switch:{id_}"
+    if (ui_key := get_rpc_switch_button_ui_key(device.config, key)) is None:
+        return
+
+    setconfig = getattr(device, f"{ui_key}_setconfig")
+    await setconfig({"controls": {key: {"in_mode": option}}})
 
 
-class RpcLedModeSelect(RpcSelect):
-    """Represent a RPC select entity for the LED indication mode."""
-
-    @property
-    @override
-    def current_option(self) -> str | None:
-        """Return the selected entity option to represent the entity state."""
-        return self.coordinator.device.config[self.key]["leds"].get("mode")
-
-    @rpc_call
-    @override
-    async def async_select_option(self, option: str) -> None:
-        """Change the value."""
-        method = (
-            "PLUGS_UI.SetConfig"
-            if self.key == "plugs_ui"
-            else "POWERSTRIP_UI.SetConfig"
-        )
-        await self.call_rpc(method, {"config": {"leds": {"mode": option}}})
-        await self.async_refresh_config()
-
-
-RPC_SELECT_ENTITIES: Final = {
-    "initial_state": RpcSelectDescription(
-        key="switch",
-        switch_only=True,
-        sub_key="initial_state",
-        translation_key="initial_state",
-        options=["off", "on", "restore_last", "match_input"],
-        entity_category=EntityCategory.CONFIG,
-        supported=lambda status: True,
-        method="switch_set_config",
-        entity_class=RpcInitialStateSelect,
-    ),
-    "button_mode": RpcSelectDescription(
-        key="switch",
-        translation_key="button_mode",
-        options=["momentary", "detached"],
-        entity_category=EntityCategory.CONFIG,
-        removal_condition=lambda config, _status, key: (
-            get_rpc_switch_button_ui_key(config, key) is None
-        ),
-        method="switch_set_config",
-        entity_class=RpcButtonModeSelect,
-    ),
-    "plugs_ui_leds_mode": RpcSelectDescription(
-        key="plugs_ui",
-        translation_key="leds_mode",
-        options=["power", "switch", "off"],
-        entity_category=EntityCategory.CONFIG,
-        method="switch_set_config",
-        entity_class=RpcLedModeSelect,
-    ),
-    "powerstrip_ui_leds_mode": RpcSelectDescription(
-        key="powerstrip_ui",
-        translation_key="leds_mode",
-        options=["power", "switch", "off"],
-        entity_category=EntityCategory.CONFIG,
-        method="switch_set_config",
-        entity_class=RpcLedModeSelect,
-    ),
-    "cury_mode": RpcSelectDescription(
-        key="cury",
+RPC_SELECT_ENTITIES: Final = (
+    RpcSelectDescription(
+        key="cury_mode",
+        components=("cury",),
         sub_key="mode",
         translation_key="cury_mode",
         options=[
@@ -248,19 +231,80 @@ RPC_SELECT_ENTITIES: Final = {
             "reception",
             "workplace",
         ],
-        method="cury_set_mode",
+        method=lambda device, id_, option: device.cury_set_mode(id_, option),
         entity_class=RpcCuryModeSelect,
     ),
-    "enum_generic": RpcSelectDescription(
-        key="enum",
+    RpcSelectDescription(
+        key="enum_generic",
+        components=("enum",),
         sub_key="value",
         removal_condition=lambda config, _status, key: (
             not is_view_for_platform(config, key, SELECT_DOMAIN)
         ),
-        method="enum_set",
+        method=lambda device, id_, option: device.enum_set(id_, option),
         role=ROLE_GENERIC,
     ),
-}
+    RpcSelectDescription(
+        key="ledstrip_palette",
+        components=("ledstrip",),
+        sub_key="palette",
+        translation_key="effect_palette",
+        method=lambda device, id_, option: device.ledstrip_set(
+            id_, {"palette": option}
+        ),
+        supported=lambda _: True,
+        entity_class=RpcLedStripPaletteSelect,
+    ),
+    RpcSelectDescription(
+        key="plugs_ui_led_mode",
+        components=("plugs_ui",),
+        translation_key="led_mode",
+        entity_category=EntityCategory.CONFIG,
+        options=["power", "switch", "off"],
+        method=lambda device, _id, option: device.plugs_ui_setconfig(
+            {"leds": {"mode": option}}
+        ),
+        supported=lambda _: True,
+        entity_class=RpcUiLedModeSelect,
+    ),
+    RpcSelectDescription(
+        key="powerstrip_ui_led_mode",
+        components=("powerstrip_ui",),
+        translation_key="led_mode",
+        entity_category=EntityCategory.CONFIG,
+        options=["power", "switch", "off"],
+        method=lambda device, _id, option: device.powerstrip_ui_setconfig(
+            {"leds": {"mode": option}}
+        ),
+        supported=lambda _: True,
+        entity_class=RpcUiLedModeSelect,
+    ),
+    RpcSelectDescription(
+        key="initial_state",
+        components=("switch",),
+        sub_key="initial_state",
+        translation_key="initial_state",
+        options=["off", "on", "restore_last", "match_input"],
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        method=lambda device, id_, option: device.switch_setconfig(
+            id_, {"initial_state": option}
+        ),
+        entity_class=RpcInitialStateSelect,
+    ),
+    RpcSelectDescription(
+        key="button_mode",
+        components=("switch",),
+        translation_key="button_mode",
+        options=["momentary", "detached"],
+        entity_category=EntityCategory.CONFIG,
+        removal_condition=lambda config, _status, key: (
+            get_rpc_switch_button_ui_key(config, key) is None
+        ),
+        method=_async_set_button_mode,
+        entity_class=RpcButtonModeSelect,
+    ),
+)
 
 
 async def async_setup_entry(
