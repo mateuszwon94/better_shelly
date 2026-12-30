@@ -354,6 +354,7 @@ RPC_SWITCHES = {
     ),
     "autorecover_voltage_errors": RpcSwitchDescription(
         key="switch",
+        switch_only=True,
         sub_key="autorecover_voltage_errors",
         translation_key="autorecover_voltage_errors",
         entity_category=EntityCategory.CONFIG,
@@ -369,6 +370,7 @@ RPC_SWITCHES = {
     ),
     "in_locked": RpcSwitchDescription(
         key="switch",
+        switch_only=True,
         sub_key="in_locked",
         translation_key="lock_physical_button",
         entity_category=EntityCategory.CONFIG,
@@ -384,6 +386,7 @@ RPC_SWITCHES = {
     ),
     "auto_on": RpcSwitchDescription(
         key="switch",
+        switch_only=True,
         sub_key="auto_on",
         translation_key="auto_on",
         entity_category=EntityCategory.CONFIG,
@@ -396,6 +399,7 @@ RPC_SWITCHES = {
     ),
     "auto_off": RpcSwitchDescription(
         key="switch",
+        switch_only=True,
         sub_key="auto_off",
         translation_key="auto_off",
         entity_category=EntityCategory.CONFIG,
@@ -408,6 +412,7 @@ RPC_SWITCHES = {
     ),
     "reverse": RpcSwitchDescription(
         key="switch",
+        switch_only=True,
         sub_key="reverse",
         translation_key="reverse",
         entity_category=EntityCategory.CONFIG,

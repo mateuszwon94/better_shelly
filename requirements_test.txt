@@ -1,0 +1,7 @@
+# Test dependencies. Home Assistant tests do not run natively on Windows: use Linux or WSL.
+# 0.13.354 pins homeassistant==2026.8.0, the version this fork is based on.
+-r requirements_dev.txt
+pytest-homeassistant-custom-component==0.13.354
+# Needed by Core's tests: frontend for logbook, PySwitchbot for bluetooth discovery.
+home-assistant-frontend==20260729.5
+PySwitchbot==2.3.0

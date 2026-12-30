@@ -1,37 +1,185 @@
-# Shelly (dev fork)
+# Shelly (dev fork) for Home Assistant
 
-A private, work-in-progress fork of the **Shelly** integration built into [Home Assistant](https://www.home-assistant.io/integrations/shelly/) core (`homeassistant/components/shelly`), developed locally as a custom integration (`custom_components/shelly`). This repository is used to try out additional entities and features for my Shelly Gen2/Gen3 devices (Shelly Plug S Gen3, Shelly Power Strip 4 Gen4), before (if ever) they make their way into the official integration.
+[![Release](https://img.shields.io/github/v/release/mateuszwon94/better_shelly?label=release)](https://github.com/mateuszwon94/better_shelly/releases/latest)
+[![License](https://img.shields.io/github/license/mateuszwon94/better_shelly?label=license)](LICENSE)
 
-## What changed compared to the original integration
+More settings of [Shelly](https://www.shelly.com) Gen2 and newer devices, right in your Home Assistant. This is a fork of the built-in [Shelly integration](https://www.home-assistant.io/integrations/shelly/) that adds entities for options so far available mostly in the Shelly web panel and app.
 
-Compared to the stock Home Assistant Core Shelly integration, this fork adds a number of entities exposing configuration fields and actions from the Shelly Gen2/Gen3 RPC API that the stock integration doesn't expose: power/voltage/current limits plus the previously missing undervoltage limit (`undervoltage_limit`), a physical button lock (`in_locked`), auto-recovery after voltage errors, initial output state and input/button mode, LED mode and color/brightness (including night-mode schedule and brightness), eco mode, the device name (also fixing it showing the literal "unknown" instead of a blank field), the per-output/channel name (`output_name`, distinct from the device name), a read-only diagnostic "Device ID" sensor, a Shelly cloud connection switch, and an energy counters reset button; it also fixes a bug where a transient network error while refreshing the config after a write could mark the whole device as unavailable, and includes a full icon audit (Material Design Icons) for all added entities.
+**What you get:**
 
-## Future plans
+- ⚡ power, current and voltage limits, including the undervoltage threshold
+- 🔌 power-on state, auto on and off timers, physical button lock
+- 💡 LED mode, colors and brightness, including the night mode schedule
+- 🏷️ editable device and output names
+- 🌿 eco mode, Shelly Cloud switch and energy counter reset
+- 🏠 everything the original integration can do
 
-Eventually I'd like to properly clean up some (or all) of these changes and propose them as a contribution to the official Shelly integration in Home Assistant Core — I just haven't had the time to sit down and do that properly yet, so for now these features live in this fork as a custom integration installed manually or via HACS.
+> [!NOTE]
+> This is an unofficial development version of the integration, not affiliated with Shelly or the Home Assistant project. It replaces the built-in Shelly integration and **is not updated together with Home Assistant**.
 
 ## Installation
 
-### Via HACS (as a custom repository)
+You need Home Assistant 2026.8.0 or newer. The new entities were built with the Shelly Plug S Gen3 and Power Strip 4 Gen4 in mind.
 
-This integration isn't part of the default HACS store, so you need to add this repository manually as a "custom repository":
+### Marketplace (recommended, Home Assistant 2026.11 or newer)
 
-1. Open HACS in Home Assistant.
-2. Click the menu (⋮) in the top-right corner → **Custom repositories**.
-3. Paste this repository's URL, choose **Integration** as the category, and confirm.
-4. Search for "Shelly (dev fork)" in HACS, open the integration page, and click **Download**.
-5. Restart Home Assistant.
-6. Add the integration as usual: **Settings → Devices & services → Add integration → Shelly** (or reconfigure your existing Shelly devices if you were previously using the stock integration).
+[![Open this repository in the Marketplace in your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=mateuszwon94&repository=better_shelly&category=integration)
+
+1. Click the button above to open the integration page in your Home Assistant.
+2. Install the integration.
+3. Restart Home Assistant.
+
+<details>
+<summary>Button not working, or running an older Home Assistant? Add the repository manually</summary>
+
+**Home Assistant 2026.11 or newer**
+
+1. Go to **Settings** > **Marketplace**.
+2. In the top-right corner, choose **Add from link**.
+3. Paste `https://github.com/mateuszwon94/better_shelly` and confirm.
+4. Find **Shelly (dev fork)** on the list and install it.
+
+**Older versions (HACS)**
+
+1. Open HACS and choose **Custom repositories** from the menu (⋮).
+2. Paste `https://github.com/mateuszwon94/better_shelly` and select the **Integration** category.
+3. Find **Shelly (dev fork)**, click **Download** and restart Home Assistant.
+
+</details>
 
 ### Manually
 
-1. Copy the [custom_components/shelly](custom_components/shelly) directory from this repository into the `custom_components/shelly` folder of your Home Assistant configuration (next to `configuration.yaml`). Create the `custom_components` folder if it doesn't exist yet.
-2. Make sure you overwrite/replace the entire `shelly` folder, not just selected files.
+1. Download the **Source code** of the [latest release](https://github.com/mateuszwon94/better_shelly/releases/latest) and unpack it.
+2. Copy the whole `custom_components/shelly` directory to `/config/custom_components/shelly`.
 3. Restart Home Assistant.
-4. Add the integration as usual: **Settings → Devices & services → Add integration → Shelly** (or just restart if the integration was already configured — Home Assistant will automatically use the code from `custom_components` instead of the version bundled with core).
 
-> **Note:** a custom component with the same `domain` (`shelly`) completely replaces the built-in Shelly integration from Home Assistant core. When updating Home Assistant Core, keep in mind that this custom version doesn't get updated automatically together with core.
+## Configuration
 
-## License
+If your Shelly devices are already configured, there is nothing to do: this version of the integration takes them over after the restart.
 
-This project is based on the `shelly` integration from [Home Assistant Core](https://github.com/home-assistant/core), which is licensed under the **Apache License 2.0**. In accordance with its terms, this entire fork (including the changes made) is released under the same license — the full text is available in the [LICENSE](LICENSE) file. Copyright to the original integration code belongs to Home Assistant / Nabu Casa, Inc. and the authors listed under `codeowners` in [manifest.json](custom_components/shelly/manifest.json).
+You add a new device the same way as in the original:
+
+[![Add the Shelly integration to your Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=shelly)
+
+All other options are described in the [Shelly integration documentation](https://www.home-assistant.io/integrations/shelly/).
+
+## Added entities
+
+These entities apply to Gen2 and newer devices. They appear only when the device supports the feature.
+
+### Output (relay)
+
+These entities are not created for covers (roller shutter profile).
+
+| Entity | Description |
+| --- | --- |
+| Power limit, Current limit | Power and current limits |
+| Voltage limit, Undervoltage limit | Upper and lower voltage limits |
+| Autorecover voltage errors | Automatic recovery after a voltage error |
+| Power-on state | State after power is restored: off, on, last state or matching the input |
+| Auto-on, Auto-on delay | Automatic switching on and its delay |
+| Auto-off, Auto-off delay | Automatic switching off and its delay |
+| Detach switch | Detaches the physical button from the output |
+| Lock physical button | Locks the physical button |
+| Reverse power measurement | Reverses the direction of power measurement; takes effect after a device restart |
+| Output name | Output name stored on the device |
+| Reset energy counters | Resets the energy counters |
+
+### LEDs (Plug S and Power Strip)
+
+| Entity | Description |
+| --- | --- |
+| LED indication mode | Indicates the output state, power consumption, or nothing |
+| LED on color, LED off color | Colors for an output that is on and off |
+| LED brightness | LED brightness |
+| Night mode, Night mode brightness | Night mode and its brightness |
+| Night mode start time, Night mode end time | Night mode hours |
+
+The colors are shared by all outputs of a power strip.
+
+### Device
+
+| Entity | Description |
+| --- | --- |
+| Device name | Name stored on the device, independent of the name in Home Assistant |
+| Device ID | Device identifier (diagnostic, read-only) |
+| Eco mode | Power saving mode |
+| Cloud connection | Connection to Shelly Cloud |
+
+> [!WARNING]
+> These entities write settings directly to the device. Set the limits according to its specification and the connected load.
+
+## Example: lock the button at night
+
+This automation locks the physical button at 22:00 and unlocks it at 7:00. Replace the entity name with yours; you can find it on the device page.
+
+```yaml
+alias: Lock the button at night
+triggers:
+  - trigger: time
+    at: "22:00:00"
+    id: "on"
+  - trigger: time
+    at: "07:00:00"
+    id: "off"
+actions:
+  - action: "switch.turn_{{ trigger.id }}"
+    target:
+      entity_id: switch.DEVICE_NAME_lock_physical_button
+```
+
+## FAQ
+
+<details>
+<summary>How does it differ from the original integration, apart from the new entities?</summary>
+
+A temporary network error while refreshing the configuration after saving new settings does not mark the whole device as unavailable. An empty device name is shown as a blank field instead of "unknown".
+
+</details>
+
+<details>
+<summary>How do I go back to the original integration?</summary>
+
+Remove the integration in the Marketplace (or HACS), or delete the `/config/custom_components/shelly` directory, then restart Home Assistant. Do not remove your configured devices: the built-in integration takes them over. The added entities will then be unavailable and you can delete them.
+
+</details>
+
+<details>
+<summary>Will these features make it into Home Assistant?</summary>
+
+I would like to clean them up and propose them to the official integration some day. For now they are available only in this fork.
+
+</details>
+
+<details>
+<summary>How do I report a problem?</summary>
+
+[Open an issue](https://github.com/mateuszwon94/better_shelly/issues) and include the device model and firmware, your Home Assistant version, the integration version and the error from **Settings** > **System** > **Logs**. Remove IP addresses, MAC addresses and device identifiers before sending. Do not report problems with this fork to Home Assistant.
+
+</details>
+
+<details>
+<summary>For developers</summary>
+
+Python 3.14 is required. Run in PowerShell from the repository directory:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements_dev.txt
+.\.venv\Scripts\python.exe -m ruff check custom_components
+```
+
+The tests are the Home Assistant 2026.8.0 `shelly` tests plus `test_fork.py` for the changes in this fork. Home Assistant tests do not run natively on Windows, so use Linux or WSL:
+
+```bash
+uv venv -p 3.14 ~/.venvs/better_shelly
+source ~/.venvs/better_shelly/bin/activate
+uv pip install -r requirements_test.txt
+pytest
+```
+
+</details>
+
+## Credits and license
+
+This project is based on the `shelly` integration from [Home Assistant Core](https://github.com/home-assistant/core), created by its authors listed in [manifest.json](custom_components/shelly/manifest.json), and uses the [aioshelly](https://github.com/home-assistant-libs/aioshelly) library. The whole project, including the changes made in this fork, is available under the [Apache 2.0 license](LICENSE). The Shelly name and marks belong to their owner.

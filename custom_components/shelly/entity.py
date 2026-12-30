@@ -205,8 +205,12 @@ def async_setup_rpc_attribute_entities(
 
             # Filter and remove entities that according to settings/status
             # should not create an entity
-            if description.removal_condition and description.removal_condition(
-                coordinator.device.config, coordinator.device.status, key
+            # "switch" also matches covers, see get_rpc_key_instances()
+            if (description.switch_only and not key.startswith("switch:")) or (
+                description.removal_condition
+                and description.removal_condition(
+                    coordinator.device.config, coordinator.device.status, key
+                )
             ):
                 entity_class = get_entity_class(sensor_class, description)
                 domain = entity_class.__module__.split(".")[-1]
@@ -319,6 +323,7 @@ class RpcEntityDescription(EntityDescription):
     entity_class: Callable | None = None
     role: str | None = None
     models: set[str] | None = None
+    switch_only: bool = False
 
 
 @dataclass(frozen=True)
