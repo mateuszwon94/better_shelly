@@ -4,9 +4,7 @@ The tests are copied from Core unchanged, so the fork has to be importable as
 `homeassistant.components.shelly`.
 """
 
-from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import PropertyMock, patch
 
 import homeassistant.components
 import pytest
@@ -23,11 +21,6 @@ def ignore_missing_translations() -> list[str]:
 
 
 @pytest.fixture
-def entity_registry_enabled_by_default() -> Generator[None]:
-    """Enable entities which are disabled by default (from Core's conftest)."""
-    with patch(
-        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
-        return_value=True,
-        new_callable=PropertyMock,
-    ):
-        yield
+def custom_integrations_enabled() -> bool:
+    """Load the fork only as the built-in integration set up above."""
+    return False

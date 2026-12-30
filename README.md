@@ -12,14 +12,14 @@ More settings of [Shelly](https://www.shelly.com) Gen2 and newer devices, right 
 - 💡 LED mode, colors and brightness, including the night mode schedule
 - 🏷️ editable device and output names
 - 🌿 eco mode, Shelly Cloud switch and energy counter reset
-- 🏠 everything the original integration can do
+- 🏠 everything the original integration of Home Assistant 2026.12.4 can do
 
 > [!NOTE]
 > This is an unofficial development version of the integration, not affiliated with Shelly or the Home Assistant project. It replaces the built-in Shelly integration and **is not updated together with Home Assistant**.
 
 ## Installation
 
-You need Home Assistant 2026.8.0 or newer. The new entities were built with the Shelly Plug S Gen3 and Power Strip 4 Gen4 in mind.
+You need Home Assistant 2026.12.0 or newer. The new entities were built with the Shelly Plug S Gen3 and Power Strip 4 Gen4 in mind.
 
 ### Marketplace (recommended, Home Assistant 2026.11 or newer)
 
@@ -69,7 +69,7 @@ These entities apply to Gen2 and newer devices. They appear only when the device
 
 ### Output (relay)
 
-These entities are not created for covers (roller shutter profile).
+These entities are not created for covers (roller shutter profile), except the input lock, which is disabled by default there.
 
 | Entity | Description |
 | --- | --- |
@@ -80,7 +80,7 @@ These entities are not created for covers (roller shutter profile).
 | Auto-on, Auto-on delay | Automatic switching on and its delay |
 | Auto-off, Auto-off delay | Automatic switching off and its delay |
 | Detach switch | Detaches the physical button from the output |
-| Lock physical button | Locks the physical button |
+| Input lock | Locks the physical button (also part of the original integration, here enabled by default) |
 | Reverse power measurement | Reverses the direction of power measurement; takes effect after a device restart |
 | Output name | Output name stored on the device |
 | Reset energy counters | Resets the energy counters |
@@ -89,7 +89,7 @@ These entities are not created for covers (roller shutter profile).
 
 | Entity | Description |
 | --- | --- |
-| LED indication mode | Indicates the output state, power consumption, or nothing |
+| LED mode | Indicates the output state, power consumption, or nothing |
 | LED on color, LED off color | Colors for an output that is on and off |
 | LED brightness | LED brightness |
 | Night mode, Night mode brightness | Night mode and its brightness |
@@ -125,10 +125,17 @@ triggers:
 actions:
   - action: "switch.turn_{{ trigger.id }}"
     target:
-      entity_id: switch.DEVICE_NAME_lock_physical_button
+      entity_id: switch.DEVICE_NAME_input_lock
 ```
 
 ## FAQ
+
+<details>
+<summary>What happens to "Lock physical button" and "LED indication mode" from version 0.1?</summary>
+
+Home Assistant added the same functions, so the fork now uses its entities, named **Input lock** and **LED mode**. Existing entities are moved over and keep their entity ID, history and settings.
+
+</details>
 
 <details>
 <summary>How does it differ from the original integration, apart from the new entities?</summary>
@@ -169,13 +176,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m ruff check custom_components
 ```
 
-The tests are the Home Assistant 2026.8.0 `shelly` tests plus `test_fork.py` for the changes in this fork. Home Assistant tests do not run natively on Windows, so use Linux or WSL:
+The tests are the Home Assistant 2026.12.4 `shelly` tests plus `test_fork.py` for the changes in this fork. Home Assistant tests do not run natively on Windows, so use Linux or WSL:
 
 ```bash
 uv venv -p 3.14 ~/.venvs/better_shelly
 source ~/.venvs/better_shelly/bin/activate
 uv pip install -r requirements_test.txt
-pytest
+python -m pytest
 ```
 
 </details>

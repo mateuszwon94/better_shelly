@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Any, Final, override
 from aioshelly.ble.const import BLE_SCRIPT_NAME
 from aioshelly.block_device import Block
 from aioshelly.const import MODEL_I3, RPC_GENERATIONS
-
 from homeassistant.components.event import (
     DOMAIN as EVENT_DOMAIN,
+)
+from homeassistant.components.event import (
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,

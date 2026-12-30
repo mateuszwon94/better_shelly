@@ -86,9 +86,11 @@ class RpcDeviceNameText(RpcText):
         """Initialize text."""
         super().__init__(coordinator, key, attribute, description)
         # RpcText.__init__ hardcodes _attr_name to the channel name, which
-        # doesn't apply to this device-level entity - delete it so
-        # translation_key based naming takes over (see switch.py's
-        # RpcSwitchConfigSwitch for why `del`, not `= None`, is required).
+        # doesn't apply to this device-level entity. Setting _attr_name = None
+        # would NOT undo this: HA's Entity._name_internal() treats an explicit
+        # None as "this is the device's main entity" and shows the bare device
+        # name. We must delete the attribute entirely so translation_key based
+        # resolution takes over.
         if hasattr(self, "_attr_name"):
             del self._attr_name
 
@@ -106,7 +108,9 @@ class RpcDeviceNameText(RpcText):
     @override
     async def async_set_value(self, value: str) -> None:
         """Change the value."""
-        await self.call_rpc("Sys.SetConfig", {"config": {"device": {"name": value}}})
+        await self.coordinator.device.call_rpc(
+            "Sys.SetConfig", {"config": {"device": {"name": value}}}
+        )
         await self.async_refresh_config()
 
 
@@ -131,7 +135,7 @@ class RpcSwitchNameText(RpcText):
         # RpcText.__init__ hardcodes _attr_name via get_rpc_channel_name(),
         # which returns None here for switches with more than one channel and
         # no custom name set yet. An explicit None is not the same as leaving
-        # the attribute unset (see RpcSwitchConfigSwitch for why) - delete it
+        # the attribute unset (see RpcDeviceNameText for why) - delete it
         # so translation_key based naming takes over instead.
         if hasattr(self, "_attr_name"):
             del self._attr_name
@@ -154,38 +158,37 @@ class RpcSwitchNameText(RpcText):
     @override
     async def async_set_value(self, value: str) -> None:
         """Change the value."""
-        await self.call_rpc(
-            "Switch.SetConfig",
-            {"id": self._id, "config": {self.entity_description.sub_key: value}},
-        )
+        await self.coordinator.device.switch_setconfig(self._id, {"name": value})
         await self.async_refresh_config()
 
 
-RPC_TEXT_ENTITIES: Final = {
-    "text_generic": RpcTextDescription(
-        key="text",
+RPC_TEXT_ENTITIES: Final = (
+    RpcTextDescription(
+        key="text_generic",
+        components=("text",),
         sub_key="value",
         removal_condition=lambda config, _status, key: (
             not is_view_for_platform(config, key, TEXT_DOMAIN)
         ),
         role=ROLE_GENERIC,
     ),
-    "device_name": RpcTextDescription(
-        key="sys",
+    RpcTextDescription(
+        key="device_name",
+        components=("sys",),
         translation_key="device_name",
         entity_category=EntityCategory.CONFIG,
         entity_class=RpcDeviceNameText,
     ),
-    "output_name": RpcTextDescription(
-        key="switch",
-        switch_only=True,
+    RpcTextDescription(
+        key="output_name",
+        components=("switch",),
         sub_key="name",
         translation_key="output_name",
         entity_category=EntityCategory.CONFIG,
         supported=lambda _status: True,
         entity_class=RpcSwitchNameText,
     ),
-}
+)
 
 
 async def async_setup_entry(

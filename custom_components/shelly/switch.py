@@ -1,12 +1,13 @@
 """Switch for Shelly."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, override
 
 from aioshelly.block_device import Block
 from aioshelly.const import RPC_GENERATIONS
 from aioshelly.exceptions import RpcCallError
+from aioshelly.rpc_device import RpcDevice
 
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.switch import (
@@ -27,7 +28,6 @@ from .const import (
     MODEL_LINKEDGO_ST802_THERMOSTAT,
     MODEL_LINKEDGO_ST1820_THERMOSTAT,
     MODEL_NEO_WATER_VALVE,
-    MODEL_TOP_EV_CHARGER_EVE01,
     ROLE_GENERIC,
     RPC_ERROR_CODE_REMOTE_DISABLED,
 )
@@ -37,6 +37,7 @@ from .entity import (
     RpcEntityDescription,
     ShellyBlockAttributeEntity,
     ShellyRpcAttributeEntity,
+    ShellyRpcEntity,
     ShellySleepingBlockAttributeEntity,
     async_setup_entry_block,
     async_setup_entry_rpc,
@@ -49,6 +50,8 @@ from .utils import (
     get_virtual_component_ids,
     is_block_exclude_from_relay,
     is_rpc_exclude_from_relay,
+    is_rpc_ledstrip_control_available,
+    is_rpc_wall_display_brightness_supported,
     is_view_for_platform,
 )
 
@@ -81,15 +84,14 @@ class RpcSwitchDescription(RpcEntityDescription, SwitchEntityDescription):
     """Class to describe a RPC virtual switch."""
 
     is_on: Callable[[dict[str, Any]], bool]
-    method_on: str
-    method_off: str
-    method_params_fn: Callable[[int | None, bool], tuple]
+    method: Callable[[RpcDevice, int, bool], Awaitable[Any]]
 
 
 class RpcSwitch(ShellyRpcAttributeEntity, SwitchEntity):
     """Entity that controls a switch on RPC based Shelly devices."""
 
     entity_description: RpcSwitchDescription
+    _id: int
 
     def __init__(
         self,
@@ -101,7 +103,11 @@ class RpcSwitch(ShellyRpcAttributeEntity, SwitchEntity):
         """Initialize switch."""
         super().__init__(coordinator, key, attribute, description)
 
-        if description.key in ("cb", "switch", "script"):
+        if description.translation_key is None and description.key in (
+            "cb",
+            "switch",
+            "script",
+        ):
             self._attr_name = get_rpc_channel_name(coordinator.device, key)
 
     @property
@@ -114,25 +120,34 @@ class RpcSwitch(ShellyRpcAttributeEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
-        method = getattr(self.coordinator.device, self.entity_description.method_on)
-
-        if TYPE_CHECKING:
-            assert method is not None
-
-        params = self.entity_description.method_params_fn(self._id, True)
-        await method(*params)
+        await self.entity_description.method(self.coordinator.device, self._id, True)
 
     @rpc_call
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off switch."""
-        method = getattr(self.coordinator.device, self.entity_description.method_off)
+        await self.entity_description.method(self.coordinator.device, self._id, False)
 
-        if TYPE_CHECKING:
-            assert method is not None
 
-        params = self.entity_description.method_params_fn(self._id, False)
-        await method(*params)
+class RpcConfigSwitch(RpcSwitch):
+    """Represent a RPC switch entity for a device config value."""
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcSwitchDescription,
+    ) -> None:
+        """Initialize switch."""
+        super().__init__(coordinator, key, attribute, description)
+        self.configure_translation_attributes()
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If switch is on."""
+        return self.entity_description.is_on(self.coordinator.device.config[self.key])
 
 
 class RpcCircuitBreakerSwitch(RpcSwitch):
@@ -148,14 +163,10 @@ class RpcCircuitBreakerSwitch(RpcSwitch):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on circuit breaker."""
-        method = getattr(self.coordinator.device, self.entity_description.method_on)
-
-        if TYPE_CHECKING:
-            assert method is not None
-
-        params = self.entity_description.method_params_fn(self._id, True)
         try:
-            await method(*params)
+            await self.entity_description.method(
+                self.coordinator.device, self._id, True
+            )
         except RpcCallError as err:
             if err.code == RPC_ERROR_CODE_REMOTE_DISABLED:
                 raise HomeAssistantError(
@@ -184,177 +195,385 @@ class RpcRelaySwitch(RpcSwitch):
         self._attr_unique_id: str = f"{coordinator.mac}-{key}"
 
 
-class RpcSwitchConfigSwitch(RpcSwitch):
-    """Represent a RPC switch entity backed by the Switch component config."""
+class RpcFanBoostSwitch(RpcSwitch):
+    """Entity that controls the fan boost on RPC based Shelly devices."""
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if entity is available."""
+        # The device rejects boost in manual mode
+        return super().available and self.status["mode"] == "auto"
+
+
+class RpcLedStripSwitch(RpcSwitch):
+    """Entity that controls a LED strip effect option on RPC based Shelly devices."""
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if entity is available."""
+        if TYPE_CHECKING:
+            assert self.entity_description.sub_key is not None
+
+        return super().available and is_rpc_ledstrip_control_available(
+            self.coordinator.config_entry.runtime_data.rpc_ledstrip_effects,
+            self.status,
+            self.entity_description.sub_key,
+        )
+
+
+class RpcWallDisplayAutoBrightnessSwitch(ShellyRpcEntity, SwitchEntity):
+    """Represent a RPC Wall Display auto brightness switch."""
 
     def __init__(
-        self,
-        coordinator: ShellyRpcCoordinator,
-        key: str,
-        attribute: str,
-        description: RpcSwitchDescription,
+        self, coordinator: ShellyRpcCoordinator, description: SwitchEntityDescription
     ) -> None:
-        """Initialize switch."""
-        super().__init__(coordinator, key, attribute, description)
-        # RpcSwitch.__init__ hardcodes _attr_name to the channel name for any
-        # key="switch" entity, which is correct for the main relay switch but
-        # wrong for these config sub-entities, which need their own
-        # translation_key based name instead. Setting _attr_name = None would
-        # NOT undo this: HA's Entity._name_internal() treats an explicit None
-        # as "this is the device's main entity" and shows the bare device
-        # name, reproducing the same bug. We must delete the attribute
-        # entirely so translation_key based resolution takes over.
-        if hasattr(self, "_attr_name"):
-            del self._attr_name
+        """Initialize Wall Display auto brightness switch."""
+        super().__init__(coordinator, "ui")
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.mac}-ui-{description.key}"
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if auto brightness is on."""
+        return cast(bool, self.coordinator.device.config["ui"]["brightness"]["auto"])
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on auto brightness."""
+        await self.coordinator.device.wall_display_ui_setconfig(
+            {"brightness": {"auto": True}}
+        )
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off auto brightness."""
+        await self.coordinator.device.wall_display_ui_setconfig(
+            {"brightness": {"auto": False}}
+        )
+
+
+WALL_DISPLAY_AUTO_BRIGHTNESS_SWITCH = SwitchEntityDescription(
+    key="auto",
+    translation_key="auto_brightness",
+    entity_category=EntityCategory.CONFIG,
+)
+
+
+class RpcRefreshingConfigSwitch(RpcSwitch):
+    """Represent a device config switch which shows a new value immediately."""
 
     @property
     @override
     def is_on(self) -> bool:
         """If switch is on."""
-        return bool(
-            self.coordinator.device.config[self.key].get(
-                self.entity_description.sub_key
-            )
-        )
+        return self.entity_description.is_on(self.coordinator.device.config[self.key])
 
     @rpc_call
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
-        await self.call_rpc(
-            "Switch.SetConfig",
-            {"id": self._id, "config": {self.entity_description.sub_key: True}},
-        )
+        await self.entity_description.method(self.coordinator.device, self._id, True)
         await self.async_refresh_config()
 
     @rpc_call
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off switch."""
-        await self.call_rpc(
-            "Switch.SetConfig",
-            {"id": self._id, "config": {self.entity_description.sub_key: False}},
-        )
+        await self.entity_description.method(self.coordinator.device, self._id, False)
         await self.async_refresh_config()
 
 
-class RpcLedNightModeSwitch(RpcSwitch):
-    """Represent the LED night mode enable switch for PLUGS_UI/POWERSTRIP_UI."""
-
-    @property
-    @override
-    def is_on(self) -> bool:
-        """If switch is on."""
-        return bool(
-            self.coordinator.device.config[self.key]["leds"]["night_mode"].get(
-                "enable"
-            )
-        )
-
-    @rpc_call
-    @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn on switch."""
-        method = (
-            "PLUGS_UI.SetConfig"
-            if self.key == "plugs_ui"
-            else "POWERSTRIP_UI.SetConfig"
-        )
-        await self.call_rpc(
-            method, {"config": {"leds": {"night_mode": {"enable": True}}}}
-        )
-        await self.async_refresh_config()
-
-    @rpc_call
-    @override
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off switch."""
-        method = (
-            "PLUGS_UI.SetConfig"
-            if self.key == "plugs_ui"
-            else "POWERSTRIP_UI.SetConfig"
-        )
-        await self.call_rpc(
-            method, {"config": {"leds": {"night_mode": {"enable": False}}}}
-        )
-        await self.async_refresh_config()
-
-
-class RpcEcoModeSwitch(RpcSwitch):
-    """Represent the Eco Mode switch (``sys.device.eco_mode``)."""
-
-    @property
-    @override
-    def is_on(self) -> bool:
-        """If switch is on."""
-        return bool(self.coordinator.device.config[self.key]["device"].get("eco_mode"))
-
-    @rpc_call
-    @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn on switch."""
-        await self.call_rpc(
-            "Sys.SetConfig", {"config": {"device": {"eco_mode": True}}}
-        )
-        await self.async_refresh_config()
-
-    @rpc_call
-    @override
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off switch."""
-        await self.call_rpc(
-            "Sys.SetConfig", {"config": {"device": {"eco_mode": False}}}
-        )
-        await self.async_refresh_config()
-
-
-class RpcCloudSwitch(RpcSwitch):
-    """Represent the Shelly cloud connection switch (``cloud.enable``)."""
-
-    @property
-    @override
-    def is_on(self) -> bool:
-        """If switch is on."""
-        return bool(self.coordinator.device.config[self.key].get("enable"))
-
-    @rpc_call
-    @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn on switch."""
-        await self.call_rpc("Cloud.SetConfig", {"config": {"enable": True}})
-        await self.async_refresh_config()
-
-    @rpc_call
-    @override
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off switch."""
-        await self.call_rpc("Cloud.SetConfig", {"config": {"enable": False}})
-        await self.async_refresh_config()
-
-
-RPC_SWITCHES = {
-    "switch": RpcSwitchDescription(
+RPC_SWITCHES = (
+    RpcSwitchDescription(
         key="switch",
+        components=("switch",),
         sub_key="output",
         removal_condition=is_rpc_exclude_from_relay,
         is_on=lambda status: bool(status["output"]),
-        method_on="switch_set",
-        method_off="switch_set",
-        method_params_fn=lambda id, value: (id, value),
+        method=lambda device, id_, value: device.switch_set(id_, value),
         entity_class=RpcRelaySwitch,
     ),
-    "cb": RpcSwitchDescription(
+    RpcSwitchDescription(
         key="cb",
+        components=("cb",),
         sub_key="output",
         is_on=lambda status: bool(status["output"]),
-        method_on="cb_set",
-        method_off="cb_set",
-        method_params_fn=lambda id, value: (id, value),
+        method=lambda device, id_, value: device.cb_set(id_, value),
         entity_class=RpcCircuitBreakerSwitch,
     ),
-    "autorecover_voltage_errors": RpcSwitchDescription(
-        key="switch",
-        switch_only=True,
+    RpcSwitchDescription(
+        key="boolean_generic",
+        components=("boolean",),
+        sub_key="value",
+        removal_condition=lambda config, _, key: (
+            not is_view_for_platform(config, key, SWITCH_DOMAIN)
+        ),
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role=ROLE_GENERIC,
+    ),
+    RpcSwitchDescription(
+        key="boolean_anti_freeze",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="frost_protection",
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="anti_freeze",
+        models={MODEL_LINKEDGO_ST802_THERMOSTAT, MODEL_LINKEDGO_ST1820_THERMOSTAT},
+    ),
+    RpcSwitchDescription(
+        key="boolean_child_lock",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="child_lock",
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="child_lock",
+        models={MODEL_LINKEDGO_ST1820_THERMOSTAT},
+    ),
+    RpcSwitchDescription(
+        key="boolean_enable",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="thermostat_enabled",
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="enable",
+        models={MODEL_LINKEDGO_ST802_THERMOSTAT, MODEL_LINKEDGO_ST1820_THERMOSTAT},
+    ),
+    RpcSwitchDescription(
+        key="boolean_start_charging",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="charging",
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="start_charging",
+    ),
+    RpcSwitchDescription(
+        key="boolean_state",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="valve_opened",
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="state",
+        models={MODEL_NEO_WATER_VALVE},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone0",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "1"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone0",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone1",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "2"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone1",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone2",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "3"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone2",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone3",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "4"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone3",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone4",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "5"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone4",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="boolean_zone5",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="zone_with_number",
+        translation_placeholders={"zone_number": "6"},
+        entity_registry_enabled_default=False,
+        is_on=lambda status: bool(status["value"]),
+        method=lambda device, id_, value: device.boolean_set(id_, value),
+        role="zone5",
+        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
+    ),
+    RpcSwitchDescription(
+        key="script",
+        components=("script",),
+        sub_key="running",
+        is_on=lambda status: bool(status["running"]),
+        method=lambda device, id_, value: (
+            device.script_start(id_) if value else device.script_stop(id_)
+        ),
+        entity_registry_enabled_default=False,
+        entity_category=EntityCategory.CONFIG,
+    ),
+    RpcSwitchDescription(
+        key="cury_left",
+        components=("cury",),
+        sub_key="slots",
+        translation_key="left_slot",
+        is_on=lambda status: bool(status["slots"]["left"]["on"]),
+        method=lambda device, id_, value: device.cury_set(id_, "left", value),
+        available=lambda status: (
+            (left := status["left"]) is not None
+            and left.get("vial", {}).get("level", -1) != -1
+        ),
+    ),
+    RpcSwitchDescription(
+        key="cury_left_boost",
+        components=("cury",),
+        sub_key="slots",
+        translation_key="left_slot_boost",
+        is_on=lambda status: status["slots"]["left"]["boost"] is not None,
+        method=lambda device, id_, value: (
+            device.cury_boost(id_, "left")
+            if value
+            else device.cury_stop_boost(id_, "left")
+        ),
+        available=lambda status: (
+            (left := status["left"]) is not None
+            and left.get("vial", {}).get("level", -1) != -1
+        ),
+    ),
+    RpcSwitchDescription(
+        key="cury_right",
+        components=("cury",),
+        sub_key="slots",
+        translation_key="right_slot",
+        is_on=lambda status: bool(status["slots"]["right"]["on"]),
+        method=lambda device, id_, value: device.cury_set(id_, "right", value),
+        available=lambda status: (
+            (right := status["right"]) is not None
+            and right.get("vial", {}).get("level", -1) != -1
+        ),
+    ),
+    RpcSwitchDescription(
+        key="cury_right_boost",
+        components=("cury",),
+        sub_key="slots",
+        translation_key="right_slot_boost",
+        is_on=lambda status: status["slots"]["right"]["boost"] is not None,
+        method=lambda device, id_, value: (
+            device.cury_boost(id_, "right")
+            if value
+            else device.cury_stop_boost(id_, "right")
+        ),
+        available=lambda status: (
+            (right := status["right"]) is not None
+            and right.get("vial", {}).get("level", -1) != -1
+        ),
+    ),
+    RpcSwitchDescription(
+        key="cury_away_mode",
+        components=("cury",),
+        sub_key="away_mode",
+        translation_key="cury_away_mode",
+        is_on=lambda status: status["away_mode"],
+        method=lambda device, id_, value: device.cury_set_away_mode(id_, value),
+    ),
+    RpcSwitchDescription(
+        key="fan_boost",
+        components=("fan",),
+        sub_key="boost",
+        translation_key="boost",
+        is_on=lambda status: status["boost"]["active"],
+        method=lambda device, id_, value: (
+            device.fan_boost(id_) if value else device.fan_stop_boost(id_)
+        ),
+        entity_class=RpcFanBoostSwitch,
+    ),
+    RpcSwitchDescription(
+        key="ledstrip_reverse",
+        components=("ledstrip",),
+        sub_key="reverse",
+        translation_key="effect_reverse",
+        is_on=lambda status: bool(status["reverse"]),
+        method=lambda device, id_, value: device.ledstrip_set(id_, {"reverse": value}),
+        supported=lambda _: True,
+        entity_class=RpcLedStripSwitch,
+    ),
+    RpcSwitchDescription(
+        key="switch_in_locked",
+        components=("switch",),
+        translation_key="input_lock",
+        entity_category=EntityCategory.CONFIG,
+        removal_condition=lambda config, _status, key: "in_locked" not in config[key],
+        is_on=lambda config: bool(config["in_locked"]),
+        method=lambda device, id_, value: device.switch_setconfig(
+            id_, {"in_locked": value}
+        ),
+        entity_class=RpcConfigSwitch,
+    ),
+    RpcSwitchDescription(
+        key="cover_in_locked",
+        components=("cover",),
+        translation_key="input_lock",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        removal_condition=lambda config, _status, key: "in_locked" not in config[key],
+        is_on=lambda config: bool(config["in_locked"]),
+        method=lambda device, id_, value: device.cover_setconfig(
+            id_, {"in_locked": value}
+        ),
+        entity_class=RpcConfigSwitch,
+    ),
+    RpcSwitchDescription(
+        key="camera_privacy",
+        components=("camera",),
+        sub_key="privacy",
+        translation_key="camera_privacy",
+        is_on=lambda status: status["privacy"],
+        method=lambda device, id_, value: device.set_camera_privacy(id_, value),
+        entity_category=EntityCategory.CONFIG,
+    ),
+    RpcSwitchDescription(
+        key="autorecover_voltage_errors",
+        components=("switch",),
         sub_key="autorecover_voltage_errors",
         translation_key="autorecover_voltage_errors",
         entity_category=EntityCategory.CONFIG,
@@ -363,331 +582,97 @@ RPC_SWITCHES = {
             "autorecover_voltage_errors" not in config[key]
         ),
         is_on=lambda config: bool(config.get("autorecover_voltage_errors")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcSwitchConfigSwitch,
-    ),
-    "in_locked": RpcSwitchDescription(
-        key="switch",
-        switch_only=True,
-        sub_key="in_locked",
-        translation_key="lock_physical_button",
-        entity_category=EntityCategory.CONFIG,
-        supported=lambda status: True,
-        removal_condition=lambda config, _status, key: (
-            "in_locked" not in config[key]
+        method=lambda device, id_, value: device.switch_setconfig(
+            id_, {"autorecover_voltage_errors": value}
         ),
-        is_on=lambda config: bool(config.get("in_locked")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcSwitchConfigSwitch,
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "auto_on": RpcSwitchDescription(
-        key="switch",
-        switch_only=True,
+    RpcSwitchDescription(
+        key="auto_on",
+        components=("switch",),
         sub_key="auto_on",
         translation_key="auto_on",
         entity_category=EntityCategory.CONFIG,
         supported=lambda status: True,
         is_on=lambda config: bool(config.get("auto_on")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcSwitchConfigSwitch,
+        method=lambda device, id_, value: device.switch_setconfig(
+            id_, {"auto_on": value}
+        ),
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "auto_off": RpcSwitchDescription(
-        key="switch",
-        switch_only=True,
+    RpcSwitchDescription(
+        key="auto_off",
+        components=("switch",),
         sub_key="auto_off",
         translation_key="auto_off",
         entity_category=EntityCategory.CONFIG,
         supported=lambda status: True,
         is_on=lambda config: bool(config.get("auto_off")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcSwitchConfigSwitch,
+        method=lambda device, id_, value: device.switch_setconfig(
+            id_, {"auto_off": value}
+        ),
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "reverse": RpcSwitchDescription(
-        key="switch",
-        switch_only=True,
+    RpcSwitchDescription(
+        key="reverse",
+        components=("switch",),
         sub_key="reverse",
         translation_key="reverse",
         entity_category=EntityCategory.CONFIG,
         supported=lambda status: True,
         removal_condition=lambda config, _status, key: "reverse" not in config[key],
         is_on=lambda config: bool(config.get("reverse")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcSwitchConfigSwitch,
+        method=lambda device, id_, value: device.switch_setconfig(
+            id_, {"reverse": value}
+        ),
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "plugs_ui_night_mode": RpcSwitchDescription(
-        key="plugs_ui",
+    RpcSwitchDescription(
+        key="plugs_ui_night_mode",
+        components=("plugs_ui",),
         translation_key="night_mode",
         entity_category=EntityCategory.CONFIG,
-        is_on=lambda config: bool(
-            config.get("leds", {}).get("night_mode", {}).get("enable")
+        is_on=lambda config: bool(config["leds"]["night_mode"].get("enable")),
+        method=lambda device, _id, value: device.plugs_ui_setconfig(
+            {"leds": {"night_mode": {"enable": value}}}
         ),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcLedNightModeSwitch,
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "powerstrip_ui_night_mode": RpcSwitchDescription(
-        key="powerstrip_ui",
+    RpcSwitchDescription(
+        key="powerstrip_ui_night_mode",
+        components=("powerstrip_ui",),
         translation_key="night_mode",
         entity_category=EntityCategory.CONFIG,
-        is_on=lambda config: bool(
-            config.get("leds", {}).get("night_mode", {}).get("enable")
+        is_on=lambda config: bool(config["leds"]["night_mode"].get("enable")),
+        method=lambda device, _id, value: device.powerstrip_ui_setconfig(
+            {"leds": {"night_mode": {"enable": value}}}
         ),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcLedNightModeSwitch,
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "eco_mode": RpcSwitchDescription(
-        key="sys",
+    RpcSwitchDescription(
+        key="eco_mode",
+        components=("sys",),
         translation_key="eco_mode",
         entity_category=EntityCategory.CONFIG,
-        is_on=lambda config: bool(config.get("device", {}).get("eco_mode")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcEcoModeSwitch,
+        is_on=lambda config: bool(config["device"].get("eco_mode")),
+        method=lambda device, _id, value: device.call_rpc(
+            "Sys.SetConfig", {"config": {"device": {"eco_mode": value}}}
+        ),
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "cloud": RpcSwitchDescription(
+    RpcSwitchDescription(
         key="cloud",
+        components=("cloud",),
         translation_key="cloud_connection",
         entity_category=EntityCategory.CONFIG,
+        removal_condition=lambda config, _status, key: key not in config,
         is_on=lambda config: bool(config.get("enable")),
-        method_on="switch_set_config",
-        method_off="switch_set_config",
-        method_params_fn=lambda id, value: (id, value),
-        entity_class=RpcCloudSwitch,
-    ),
-    "boolean_generic": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        removal_condition=lambda config, _, key: (
-            not is_view_for_platform(config, key, SWITCH_DOMAIN)
+        method=lambda device, _id, value: device.call_rpc(
+            "Cloud.SetConfig", {"config": {"enable": value}}
         ),
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role=ROLE_GENERIC,
+        entity_class=RpcRefreshingConfigSwitch,
     ),
-    "boolean_anti_freeze": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="frost_protection",
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="anti_freeze",
-        models={MODEL_LINKEDGO_ST802_THERMOSTAT, MODEL_LINKEDGO_ST1820_THERMOSTAT},
-    ),
-    "boolean_child_lock": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="child_lock",
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="child_lock",
-        models={MODEL_LINKEDGO_ST1820_THERMOSTAT},
-    ),
-    "boolean_enable": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="thermostat_enabled",
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="enable",
-        models={MODEL_LINKEDGO_ST802_THERMOSTAT, MODEL_LINKEDGO_ST1820_THERMOSTAT},
-    ),
-    "boolean_start_charging": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="charging",
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="start_charging",
-        models={MODEL_TOP_EV_CHARGER_EVE01},
-    ),
-    "boolean_state": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="valve_opened",
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="state",
-        models={MODEL_NEO_WATER_VALVE},
-    ),
-    "boolean_zone0": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "1"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone0",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "boolean_zone1": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "2"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone1",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "boolean_zone2": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "3"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone2",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "boolean_zone3": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "4"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone3",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "boolean_zone4": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "5"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone4",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "boolean_zone5": RpcSwitchDescription(
-        key="boolean",
-        sub_key="value",
-        translation_key="zone_with_number",
-        translation_placeholders={"zone_number": "6"},
-        entity_registry_enabled_default=False,
-        is_on=lambda status: bool(status["value"]),
-        method_on="boolean_set",
-        method_off="boolean_set",
-        method_params_fn=lambda id, value: (id, value),
-        role="zone5",
-        models={MODEL_FRANKEVER_IRRIGATION_CONTROLLER},
-    ),
-    "script": RpcSwitchDescription(
-        key="script",
-        sub_key="running",
-        is_on=lambda status: bool(status["running"]),
-        method_on="script_start",
-        method_off="script_stop",
-        method_params_fn=lambda id, _: (id,),
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.CONFIG,
-    ),
-    "cury_left": RpcSwitchDescription(
-        key="cury",
-        sub_key="slots",
-        translation_key="left_slot",
-        is_on=lambda status: bool(status["slots"]["left"]["on"]),
-        method_on="cury_set",
-        method_off="cury_set",
-        method_params_fn=lambda id, value: (id, "left", value),
-        available=lambda status: (
-            (left := status["left"]) is not None
-            and left.get("vial", {}).get("level", -1) != -1
-        ),
-    ),
-    "cury_left_boost": RpcSwitchDescription(
-        key="cury",
-        sub_key="slots",
-        translation_key="left_slot_boost",
-        is_on=lambda status: status["slots"]["left"]["boost"] is not None,
-        method_on="cury_boost",
-        method_off="cury_stop_boost",
-        method_params_fn=lambda id, _: (id, "left"),
-        available=lambda status: (
-            (left := status["left"]) is not None
-            and left.get("vial", {}).get("level", -1) != -1
-        ),
-    ),
-    "cury_right": RpcSwitchDescription(
-        key="cury",
-        sub_key="slots",
-        translation_key="right_slot",
-        is_on=lambda status: bool(status["slots"]["right"]["on"]),
-        method_on="cury_set",
-        method_off="cury_set",
-        method_params_fn=lambda id, value: (id, "right", value),
-        available=lambda status: (
-            (right := status["right"]) is not None
-            and right.get("vial", {}).get("level", -1) != -1
-        ),
-    ),
-    "cury_right_boost": RpcSwitchDescription(
-        key="cury",
-        sub_key="slots",
-        translation_key="right_slot_boost",
-        is_on=lambda status: status["slots"]["right"]["boost"] is not None,
-        method_on="cury_boost",
-        method_off="cury_stop_boost",
-        method_params_fn=lambda id, _: (id, "right"),
-        available=lambda status: (
-            (right := status["right"]) is not None
-            and right.get("vial", {}).get("level", -1) != -1
-        ),
-    ),
-    "cury_away_mode": RpcSwitchDescription(
-        key="cury",
-        sub_key="away_mode",
-        translation_key="cury_away_mode",
-        is_on=lambda status: status["away_mode"],
-        method_on="cury_set_away_mode",
-        method_off="cury_set_away_mode",
-        method_params_fn=lambda id, value: (id, value),
-    ),
-}
+)
 
 
 async def async_setup_entry(
@@ -738,6 +723,16 @@ def _async_setup_rpc_entry(
     async_setup_entry_rpc(
         hass, config_entry, async_add_entities, RPC_SWITCHES, RpcSwitch
     )
+
+    # The Wall Display does not report the ui component in the status
+    if is_rpc_wall_display_brightness_supported(coordinator):
+        async_add_entities(
+            [
+                RpcWallDisplayAutoBrightnessSwitch(
+                    coordinator, WALL_DISPLAY_AUTO_BRIGHTNESS_SWITCH
+                )
+            ]
+        )
 
     # the user can remove virtual components from the device configuration, so we need
     # to remove orphaned entities
