@@ -17,7 +17,15 @@ from homeassistant.components.number import (
     NumberMode,
     RestoreNumber,
 )
-from homeassistant.const import EntityCategory, UnitOfRatio, UnitOfTemperature
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfPower,
+    UnitOfRatio,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -122,6 +130,96 @@ class RpcNumber(ShellyRpcAttributeEntity, NumberEntity):
         await method(self._id, value)
 
 
+class RpcSwitchConfigNumber(RpcNumber):
+    """Represent a RPC number entity backed by the Switch component config."""
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return value of number."""
+        return self.coordinator.device.config[self.key].get(
+            self.entity_description.sub_key
+        )
+
+    @rpc_call
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Change the value."""
+        await self.call_rpc(
+            "Switch.SetConfig",
+            {"id": self._id, "config": {self.entity_description.sub_key: value}},
+        )
+        await self.async_refresh_config()
+
+
+class RpcLedNightModeBrightnessNumber(RpcNumber):
+    """Represent the LED night mode brightness for PLUGS_UI/POWERSTRIP_UI."""
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return value of number."""
+        return self.coordinator.device.config[self.key]["leds"]["night_mode"].get(
+            "brightness"
+        )
+
+    @rpc_call
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Change the value."""
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(
+            method, {"config": {"leds": {"night_mode": {"brightness": value}}}}
+        )
+        await self.async_refresh_config()
+
+
+class RpcLedBrightnessNumber(RpcNumber):
+    """Represent the overall (non-night-mode) LED brightness for PLUGS_UI/POWERSTRIP_UI.
+
+    The relevant config path depends on the current LED indication mode: in
+    "power" mode it's a single shared "colors.power.brightness"; in "switch"
+    mode it's the on/off color brightness (shared across all outputs, see
+    RpcLedColorLight), which is kept in sync between "on" and "off" since the
+    real Shelly web UI only exposes a single brightness slider.
+    """
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return value of number."""
+        leds = self.coordinator.device.config[self.key]["leds"]
+        if leds.get("mode") == "power":
+            return leds["colors"]["power"].get("brightness")
+        return leds["colors"]["switch:0"]["on"].get("brightness")
+
+    @rpc_call
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Change the value."""
+        leds = self.coordinator.device.config[self.key]["leds"]
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        if leds.get("mode") == "power":
+            colors_patch = {"power": {"brightness": value}}
+        else:
+            colors_patch = {
+                "switch:0": {
+                    "on": {"brightness": value},
+                    "off": {"brightness": value},
+                }
+            }
+        await self.call_rpc(method, {"config": {"leds": {"colors": colors_patch}}})
+        await self.async_refresh_config()
+
+
 class RpcCuryIntensityNumber(RpcNumber):
     """Represent a RPC Cury Intensity entity."""
 
@@ -200,6 +298,154 @@ BLOCK_NUMBERS: dict[tuple[str, str], BlockNumberDescription] = {
 
 
 RPC_NUMBERS: Final = {
+    "switch_power_limit": RpcNumberDescription(
+        key="switch",
+        sub_key="power_limit",
+        translation_key="power_limit",
+        device_class=NumberDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        native_min_value=0,
+        native_max_value=3500,
+        native_step=1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "power_limit" not in config[key]
+        ),
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "switch_voltage_limit": RpcNumberDescription(
+        key="switch",
+        sub_key="voltage_limit",
+        translation_key="voltage_limit",
+        device_class=NumberDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        native_min_value=0,
+        native_max_value=280,
+        native_step=1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "voltage_limit" not in config[key]
+        ),
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "switch_undervoltage_limit": RpcNumberDescription(
+        key="switch",
+        sub_key="undervoltage_limit",
+        translation_key="undervoltage_limit",
+        device_class=NumberDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        native_min_value=0,
+        native_max_value=280,
+        native_step=1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "undervoltage_limit" not in config[key]
+        ),
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "switch_current_limit": RpcNumberDescription(
+        key="switch",
+        sub_key="current_limit",
+        translation_key="current_limit",
+        device_class=NumberDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        native_min_value=0,
+        native_max_value=16,
+        native_step=0.1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "current_limit" not in config[key]
+        ),
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "switch_auto_on_delay": RpcNumberDescription(
+        key="switch",
+        sub_key="auto_on_delay",
+        translation_key="auto_on_delay",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=0,
+        native_max_value=604800,
+        native_step=1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "switch_auto_off_delay": RpcNumberDescription(
+        key="switch",
+        sub_key="auto_off_delay",
+        translation_key="auto_off_delay",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=0,
+        native_max_value=604800,
+        native_step=1,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        method="switch_set_config",
+        entity_class=RpcSwitchConfigNumber,
+    ),
+    "plugs_ui_night_mode_brightness": RpcNumberDescription(
+        key="plugs_ui",
+        translation_key="night_mode_brightness",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.SLIDER,
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedNightModeBrightnessNumber,
+    ),
+    "powerstrip_ui_night_mode_brightness": RpcNumberDescription(
+        key="powerstrip_ui",
+        translation_key="night_mode_brightness",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.SLIDER,
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedNightModeBrightnessNumber,
+    ),
+    "plugs_ui_leds_brightness": RpcNumberDescription(
+        key="plugs_ui",
+        translation_key="led_brightness",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.SLIDER,
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedBrightnessNumber,
+    ),
+    "powerstrip_ui_leds_brightness": RpcNumberDescription(
+        key="powerstrip_ui",
+        translation_key="led_brightness",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=1,
+        mode=NumberMode.SLIDER,
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedBrightnessNumber,
+    ),
     "external_temperature": RpcNumberDescription(
         key="blutrv",
         sub_key="current_C",

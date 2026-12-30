@@ -10,6 +10,7 @@ from homeassistant.components.select import (
     SelectEntity,
     SelectEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -24,6 +25,7 @@ from .entity import (
 from .utils import (
     async_remove_orphaned_entities,
     get_device_entry_gen,
+    get_rpc_switch_button_ui_key,
     get_virtual_component_ids,
     is_view_for_platform,
 )
@@ -97,7 +99,141 @@ class RpcCuryModeSelect(RpcSelect):
         return self.attribute_value
 
 
+class RpcSwitchConfigSelect(RpcSelect):
+    """Represent a RPC select entity backed by the Switch component config."""
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        return self.coordinator.device.config[self.key].get(
+            self.entity_description.sub_key
+        )
+
+    @rpc_call
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the value."""
+        await self.call_rpc(
+            "Switch.SetConfig",
+            {"id": self._id, "config": {self.entity_description.sub_key: option}},
+        )
+        await self.async_refresh_config()
+
+
+class RpcInitialStateSelect(RpcSwitchConfigSelect):
+    """Represent a RPC select entity for a switch's power-on state.
+
+    The "match_input" option only has an effect on switches whose associated
+    input has a persisted state (in_mode: follow/flip), so it's hidden for
+    switches without such an input, mirroring the device's own web UI.
+    """
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return a set of selectable options."""
+        options = self.entity_description.options
+        if TYPE_CHECKING:
+            assert options is not None
+
+        in_mode = self.coordinator.device.config[self.key].get("in_mode")
+        if in_mode not in ("follow", "flip"):
+            return [option for option in options if option != "match_input"]
+
+        return options
+
+
+class RpcButtonModeSelect(RpcSelect):
+    """Represent a RPC select entity for a switch's physical button mode."""
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        config = self.coordinator.device.config
+        if (ui_key := get_rpc_switch_button_ui_key(config, self.key)) is None:
+            return None
+
+        return config[ui_key]["controls"][self.key].get("in_mode")
+
+    @rpc_call
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the value."""
+        config = self.coordinator.device.config
+        if (ui_key := get_rpc_switch_button_ui_key(config, self.key)) is None:
+            return
+
+        method = (
+            "PLUGS_UI.SetConfig" if ui_key == "plugs_ui" else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(
+            method, {"config": {"controls": {self.key: {"in_mode": option}}}}
+        )
+        await self.async_refresh_config()
+
+
+class RpcLedModeSelect(RpcSelect):
+    """Represent a RPC select entity for the LED indication mode."""
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        return self.coordinator.device.config[self.key]["leds"].get("mode")
+
+    @rpc_call
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the value."""
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(method, {"config": {"leds": {"mode": option}}})
+        await self.async_refresh_config()
+
+
 RPC_SELECT_ENTITIES: Final = {
+    "initial_state": RpcSelectDescription(
+        key="switch",
+        sub_key="initial_state",
+        translation_key="initial_state",
+        options=["off", "on", "restore_last", "match_input"],
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        method="switch_set_config",
+        entity_class=RpcInitialStateSelect,
+    ),
+    "button_mode": RpcSelectDescription(
+        key="switch",
+        translation_key="button_mode",
+        options=["momentary", "detached"],
+        entity_category=EntityCategory.CONFIG,
+        removal_condition=lambda config, _status, key: (
+            get_rpc_switch_button_ui_key(config, key) is None
+        ),
+        method="switch_set_config",
+        entity_class=RpcButtonModeSelect,
+    ),
+    "plugs_ui_leds_mode": RpcSelectDescription(
+        key="plugs_ui",
+        translation_key="leds_mode",
+        options=["power", "switch", "off"],
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedModeSelect,
+    ),
+    "powerstrip_ui_leds_mode": RpcSelectDescription(
+        key="powerstrip_ui",
+        translation_key="leds_mode",
+        options=["power", "switch", "off"],
+        entity_category=EntityCategory.CONFIG,
+        method="switch_set_config",
+        entity_class=RpcLedModeSelect,
+    ),
     "cury_mode": RpcSelectDescription(
         key="cury",
         sub_key="mode",

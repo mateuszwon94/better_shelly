@@ -250,6 +250,9 @@
       "open": {
         "name": "Open"
       },
+      "reset_energy_counters": {
+        "name": "Reset energy counters"
+      },
       "self_test": {
         "name": "Self-test"
       },
@@ -297,15 +300,38 @@
         }
       }
     },
+    "light": {
+      "led_off_color": {
+        "name": "LED off color"
+      },
+      "led_on_color": {
+        "name": "LED on color"
+      }
+    },
     "number": {
+      "auto_off_delay": {
+        "name": "Auto-off delay"
+      },
+      "auto_on_delay": {
+        "name": "Auto-on delay"
+      },
       "current_limit": {
         "name": "Current limit"
       },
       "external_temperature": {
         "name": "External temperature"
       },
+      "led_brightness": {
+        "name": "LED brightness"
+      },
       "left_slot_intensity": {
         "name": "Left slot intensity"
+      },
+      "night_mode_brightness": {
+        "name": "Night mode brightness"
+      },
+      "power_limit": {
+        "name": "Power limit"
       },
       "right_slot_intensity": {
         "name": "Right slot intensity"
@@ -316,11 +342,24 @@
       "target_temperature": {
         "name": "Target temperature"
       },
+      "undervoltage_limit": {
+        "name": "Undervoltage limit"
+      },
       "valve_position": {
         "name": "Valve position"
+      },
+      "voltage_limit": {
+        "name": "Voltage limit"
       }
     },
     "select": {
+      "button_mode": {
+        "name": "Detach switch",
+        "state": {
+          "detached": "Detached",
+          "momentary": "Attached"
+        }
+      },
       "cury_mode": {
         "name": "Mode",
         "state": {
@@ -331,6 +370,23 @@
           "none": "None",
           "reception": "Reception",
           "workplace": "Workplace"
+        }
+      },
+      "initial_state": {
+        "name": "Power-on state",
+        "state": {
+          "match_input": "Match input",
+          "off": "[%key:common::state::off%]",
+          "on": "[%key:common::state::on%]",
+          "restore_last": "Restore last state"
+        }
+      },
+      "leds_mode": {
+        "name": "LED indication mode",
+        "state": {
+          "off": "[%key:common::state::off%]",
+          "power": "Power consumption",
+          "switch": "Switch state"
         }
       }
     },
@@ -382,6 +438,9 @@
       "detected_objects_with_channel_name": {
         "name": "{channel_name} detected objects",
         "unit_of_measurement": "[%key:component::shelly::entity::sensor::detected_objects::unit_of_measurement%]"
+      },
+      "device_id": {
+        "name": "Device ID"
       },
       "device_temperature": {
         "name": "Device temperature"
@@ -576,14 +635,29 @@
       }
     },
     "switch": {
+      "auto_off": {
+        "name": "Auto-off"
+      },
+      "auto_on": {
+        "name": "Auto-on"
+      },
+      "autorecover_voltage_errors": {
+        "name": "Autorecover voltage errors"
+      },
       "charging": {
         "name": "Charging"
       },
       "child_lock": {
         "name": "Child lock"
       },
+      "cloud_connection": {
+        "name": "Cloud connection"
+      },
       "cury_away_mode": {
         "name": "Away mode"
+      },
+      "eco_mode": {
+        "name": "Eco mode"
       },
       "frost_protection": {
         "name": "[%key:component::shelly::entity::climate::thermostat::state_attributes::preset_mode::state::frost_protection%]"
@@ -594,8 +668,17 @@
       "left_slot_boost": {
         "name": "Left slot boost"
       },
+      "lock_physical_button": {
+        "name": "Lock physical button"
+      },
       "motion_detection": {
         "name": "Motion detection"
+      },
+      "night_mode": {
+        "name": "Night mode"
+      },
+      "reverse": {
+        "name": "Reverse power measurement"
       },
       "right_slot": {
         "name": "Right slot"
@@ -611,6 +694,22 @@
       },
       "zone_with_number": {
         "name": "Zone {zone_number}"
+      }
+    },
+    "text": {
+      "device_name": {
+        "name": "Device name"
+      },
+      "output_name": {
+        "name": "Output name"
+      }
+    },
+    "time": {
+      "night_mode_end_time": {
+        "name": "Night mode end time"
+      },
+      "night_mode_start_time": {
+        "name": "Night mode start time"
       }
     },
     "update": {

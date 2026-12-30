@@ -474,6 +474,21 @@ def is_rpc_momentary_input(
     return cast(bool, config[key]["type"] == "button")
 
 
+def get_rpc_switch_button_ui_key(config: dict[str, Any], key: str) -> str | None:
+    """Return the UI component that owns the switch's physical button mode.
+
+    Some Shelly devices (e.g. Plug S, PowerStrip) don't expose a separate Input
+    component. Instead, the physical button behaviour for a switch channel is
+    configured through a device-specific UI component (PLUGS_UI/POWERSTRIP_UI)
+    under its "controls" section.
+    """
+    for ui_key in ("plugs_ui", "powerstrip_ui"):
+        if ui_key in config and key in config[ui_key].get("controls", {}):
+            return ui_key
+
+    return None
+
+
 def is_block_channel_type_light(settings: dict[str, Any], block: Block) -> bool:
     """Return true if block channel appliance type is set to light."""
     if TYPE_CHECKING:

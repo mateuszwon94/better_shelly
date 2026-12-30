@@ -4,6 +4,9 @@
       "mute_alarm": {
         "default": "mdi:volume-mute"
       },
+      "reset_energy_counters": {
+        "default": "mdi:reload"
+      },
       "self_test": {
         "default": "mdi:progress-wrench"
       },
@@ -11,9 +14,20 @@
         "default": "mdi:volume-high"
       }
     },
+    "light": {
+      "led_off_color": {
+        "default": "mdi:led-off"
+      },
+      "led_on_color": {
+        "default": "mdi:led-on"
+      }
+    },
     "number": {
       "external_temperature": {
         "default": "mdi:thermometer-check"
+      },
+      "led_brightness": {
+        "default": "mdi:brightness-6"
       },
       "valve_position": {
         "default": "mdi:pipe-valve"
@@ -28,6 +42,9 @@
       },
       "detected_objects_with_channel_name": {
         "default": "mdi:account-group"
+      },
+      "device_id": {
+        "default": "mdi:identifier"
       },
       "gas_concentration": {
         "default": "mdi:gauge"
@@ -70,11 +87,24 @@
       }
     },
     "switch": {
+      "cloud_connection": {
+        "default": "mdi:cloud",
+        "state": {
+          "off": "mdi:cloud-off-outline"
+        }
+      },
       "cury_away_mode": {
         "default": "mdi:home-outline",
         "state": {
           "off": "mdi:home-import-outline",
           "on": "mdi:home-export-outline"
+        }
+      },
+      "eco_mode": {
+        "default": "mdi:leaf",
+        "state": {
+          "off": "mdi:leaf-off",
+          "on": "mdi:leaf"
         }
       },
       "left_slot": {
@@ -86,6 +116,19 @@
       },
       "left_slot_boost": {
         "default": "mdi:rocket-launch"
+      },
+      "lock_physical_button": {
+        "default": "mdi:lock",
+        "state": {
+          "off": "mdi:lock-open"
+        }
+      },
+      "night_mode": {
+        "default": "mdi:weather-night",
+        "state": {
+          "off": "mdi:weather-sunny",
+          "on": "mdi:weather-night"
+        }
       },
       "right_slot": {
         "default": "mdi:scent",
@@ -103,6 +146,14 @@
           "off": "mdi:valve-closed",
           "on": "mdi:valve-open"
         }
+      }
+    },
+    "text": {
+      "device_name": {
+        "default": "mdi:rename-box"
+      },
+      "output_name": {
+        "default": "mdi:tag-text-outline"
       }
     }
   },

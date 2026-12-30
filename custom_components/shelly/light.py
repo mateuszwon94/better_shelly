@@ -20,6 +20,7 @@ from homeassistant.components.light import (
     LightEntityFeature,
     brightness_supported,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -374,6 +375,97 @@ class RpcLightDescription(RpcEntityDescription, LightEntityDescription):
     """Description for a Shelly RPC light entity."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class RpcLedColorLightDescription(RpcEntityDescription, LightEntityDescription):
+    """Description for a Shelly PLUGS_UI/POWERSTRIP_UI LED color entity."""
+
+    color_state: str
+
+
+class RpcLedColorLight(ShellyRpcAttributeEntity, LightEntity):
+    """Represent the configured LED on/off color for PLUGS_UI/POWERSTRIP_UI.
+
+    This does not control a real, independently switchable light - it stores a
+    color/brightness preference for the built-in status LED (used only while
+    the LED indication mode is "switch"). The color config is shared across
+    all outputs (confirmed on a real 4-channel Power Strip: only a single
+    "switch:0" entry exists under "colors" regardless of channel count), so
+    this always addresses "switch:0" literally. The entity is always reported
+    as on since there is no real on/off state, just a stored preference.
+    """
+
+    entity_description: RpcLedColorLightDescription
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB}
+
+    @property
+    def _color_config(self) -> dict[str, Any]:
+        """Return the on/off color config (shared across all outputs)."""
+        return self.coordinator.device.config[self.key]["leds"]["colors"]["switch:0"][
+            self.entity_description.color_state
+        ]
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Always report as on; this entity only stores a color preference."""
+        return True
+
+    @property
+    @override
+    def rgb_color(self) -> tuple[int, int, int] | None:
+        """Return the rgb color value [int, int, int]."""
+        rgb = self._color_config.get("rgb")
+        if rgb is None:
+            return None
+        return cast(tuple[int, int, int], tuple(round(c * 255 / 100) for c in rgb))
+
+    @property
+    @override
+    def brightness(self) -> int | None:
+        """Return the brightness of this light between 0..255."""
+        brightness = self._color_config.get("brightness")
+        if brightness is None:
+            return None
+        return round(brightness * 255 / 100)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Update the stored color/brightness preference."""
+        patch: dict[str, Any] = {}
+
+        if ATTR_RGB_COLOR in kwargs:
+            patch["rgb"] = [round(c * 100 / 255, 1) for c in kwargs[ATTR_RGB_COLOR]]
+
+        if ATTR_BRIGHTNESS in kwargs:
+            patch["brightness"] = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255, 1)
+
+        if not patch:
+            return
+
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(
+            method,
+            {
+                "config": {
+                    "leds": {
+                        "colors": {
+                            "switch:0": {self.entity_description.color_state: patch}
+                        }
+                    }
+                }
+            },
+        )
+        await self.async_refresh_config()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """No-op: this entity only stores a color preference, it has no "off" state."""
+        return
+
+
 class RpcShellyLightBase(ShellyRpcAttributeEntity, LightEntity):
     """Base Entity for RPC based Shelly devices."""
 
@@ -584,6 +676,34 @@ LIGHTS: Final = {
         key="rgbw",
         sub_key="output",
         entity_class=RpcShellyRgbwLight,
+    ),
+    "plugs_ui_led_on_color": RpcLedColorLightDescription(
+        key="plugs_ui",
+        translation_key="led_on_color",
+        entity_category=EntityCategory.CONFIG,
+        color_state="on",
+        entity_class=RpcLedColorLight,
+    ),
+    "plugs_ui_led_off_color": RpcLedColorLightDescription(
+        key="plugs_ui",
+        translation_key="led_off_color",
+        entity_category=EntityCategory.CONFIG,
+        color_state="off",
+        entity_class=RpcLedColorLight,
+    ),
+    "powerstrip_ui_led_on_color": RpcLedColorLightDescription(
+        key="powerstrip_ui",
+        translation_key="led_on_color",
+        entity_category=EntityCategory.CONFIG,
+        color_state="on",
+        entity_class=RpcLedColorLight,
+    ),
+    "powerstrip_ui_led_off_color": RpcLedColorLightDescription(
+        key="powerstrip_ui",
+        translation_key="led_off_color",
+        entity_category=EntityCategory.CONFIG,
+        color_state="off",
+        entity_class=RpcLedColorLight,
     ),
 }
 

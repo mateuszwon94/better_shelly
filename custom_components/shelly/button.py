@@ -340,6 +340,19 @@ class RpcSleepingSmokeMuteButton(ShellySleepingRpcAttributeEntity, ButtonEntity)
         return False
 
 
+class RpcResetEnergyCountersButton(ShellyRpcAttributeEntity, ButtonEntity):
+    """Represent a RPC Switch.ResetCounters button for a power-metered channel."""
+
+    entity_description: RpcButtonDescription
+    _id: int
+
+    @rpc_call
+    @override
+    async def async_press(self) -> None:
+        """Triggers the Shelly button press service."""
+        await self.call_rpc("Switch.ResetCounters", {"id": self._id})
+
+
 RPC_BUTTONS = {
     "button_generic": RpcButtonDescription(
         key="button",
@@ -370,5 +383,12 @@ RPC_BUTTONS = {
         key="smoke",
         sub_key="mute",
         translation_key="mute_alarm",
+    ),
+    "switch_reset_counters": RpcButtonDescription(
+        key="switch",
+        translation_key="reset_energy_counters",
+        entity_category=EntityCategory.CONFIG,
+        removal_condition=lambda _config, status, key: "aenergy" not in status[key],
+        entity_class=RpcResetEnergyCountersButton,
     ),
 }

@@ -204,6 +204,21 @@ class RpcBluTrvSensor(RpcSensor):
         )
 
 
+class RpcDeviceIdSensor(RpcSensor):
+    """Represent the Shelly device's own id (Shelly.GetDeviceInfo.id).
+
+    This is a static, read-only identifier - the same "Device ID" shown in
+    Shelly's own web UI/app - fetched once from the device and not part of
+    its regular status/config.
+    """
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return value of sensor."""
+        return self.coordinator.device.shelly["id"]
+
+
 BLOCK_SENSORS: dict[tuple[str, str], BlockSensorDescription] = {
     ("device", "battery"): BlockSensorDescription(
         key="device|battery",
@@ -1255,6 +1270,12 @@ RPC_SENSORS: Final = {
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
         use_polling_coordinator=True,
+    ),
+    "device_id": RpcSensorDescription(
+        key="sys",
+        translation_key="device_id",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_class=RpcDeviceIdSensor,
     ),
     "humidity_rh": RpcSensorDescription(
         key="humidity",

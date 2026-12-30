@@ -452,6 +452,29 @@ class ShellyRpcEntity(CoordinatorEntity[ShellyRpcCoordinator]):
         )
         return await self.coordinator.device.call_rpc(method, params)
 
+    async def async_refresh_config(self) -> None:
+        """Refresh cached device config after writing a config value.
+
+        This is a best-effort refresh, used only so the entity reflects the
+        freshly written value immediately instead of waiting for the next
+        regular coordinator update. A transient failure here must NOT be
+        treated the same as a failed write (the value was already applied on
+        the device) - unlike the SetConfig call itself, it must not mark the
+        whole device unavailable. Just skip the local refresh and let the
+        next successful poll/push pick up the correct value.
+        """
+        try:
+            await self.coordinator.device.update_config()
+        except (DeviceConnectionError, RpcCallError) as err:
+            LOGGER.debug(
+                "Failed to refresh config for %s after write: %s",
+                self.entity_id,
+                err,
+            )
+            return
+
+        self.async_write_ha_state()
+
 
 class ShellyBlockAttributeEntity(ShellyBlockEntity, Entity):
     """Helper class to represent a block attribute."""

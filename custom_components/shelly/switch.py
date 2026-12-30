@@ -184,6 +184,154 @@ class RpcRelaySwitch(RpcSwitch):
         self._attr_unique_id: str = f"{coordinator.mac}-{key}"
 
 
+class RpcSwitchConfigSwitch(RpcSwitch):
+    """Represent a RPC switch entity backed by the Switch component config."""
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcSwitchDescription,
+    ) -> None:
+        """Initialize switch."""
+        super().__init__(coordinator, key, attribute, description)
+        # RpcSwitch.__init__ hardcodes _attr_name to the channel name for any
+        # key="switch" entity, which is correct for the main relay switch but
+        # wrong for these config sub-entities, which need their own
+        # translation_key based name instead. Setting _attr_name = None would
+        # NOT undo this: HA's Entity._name_internal() treats an explicit None
+        # as "this is the device's main entity" and shows the bare device
+        # name, reproducing the same bug. We must delete the attribute
+        # entirely so translation_key based resolution takes over.
+        if hasattr(self, "_attr_name"):
+            del self._attr_name
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If switch is on."""
+        return bool(
+            self.coordinator.device.config[self.key].get(
+                self.entity_description.sub_key
+            )
+        )
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on switch."""
+        await self.call_rpc(
+            "Switch.SetConfig",
+            {"id": self._id, "config": {self.entity_description.sub_key: True}},
+        )
+        await self.async_refresh_config()
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off switch."""
+        await self.call_rpc(
+            "Switch.SetConfig",
+            {"id": self._id, "config": {self.entity_description.sub_key: False}},
+        )
+        await self.async_refresh_config()
+
+
+class RpcLedNightModeSwitch(RpcSwitch):
+    """Represent the LED night mode enable switch for PLUGS_UI/POWERSTRIP_UI."""
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If switch is on."""
+        return bool(
+            self.coordinator.device.config[self.key]["leds"]["night_mode"].get(
+                "enable"
+            )
+        )
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on switch."""
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(
+            method, {"config": {"leds": {"night_mode": {"enable": True}}}}
+        )
+        await self.async_refresh_config()
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off switch."""
+        method = (
+            "PLUGS_UI.SetConfig"
+            if self.key == "plugs_ui"
+            else "POWERSTRIP_UI.SetConfig"
+        )
+        await self.call_rpc(
+            method, {"config": {"leds": {"night_mode": {"enable": False}}}}
+        )
+        await self.async_refresh_config()
+
+
+class RpcEcoModeSwitch(RpcSwitch):
+    """Represent the Eco Mode switch (``sys.device.eco_mode``)."""
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If switch is on."""
+        return bool(self.coordinator.device.config[self.key]["device"].get("eco_mode"))
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on switch."""
+        await self.call_rpc(
+            "Sys.SetConfig", {"config": {"device": {"eco_mode": True}}}
+        )
+        await self.async_refresh_config()
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off switch."""
+        await self.call_rpc(
+            "Sys.SetConfig", {"config": {"device": {"eco_mode": False}}}
+        )
+        await self.async_refresh_config()
+
+
+class RpcCloudSwitch(RpcSwitch):
+    """Represent the Shelly cloud connection switch (``cloud.enable``)."""
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """If switch is on."""
+        return bool(self.coordinator.device.config[self.key].get("enable"))
+
+    @rpc_call
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on switch."""
+        await self.call_rpc("Cloud.SetConfig", {"config": {"enable": True}})
+        await self.async_refresh_config()
+
+    @rpc_call
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off switch."""
+        await self.call_rpc("Cloud.SetConfig", {"config": {"enable": False}})
+        await self.async_refresh_config()
+
+
 RPC_SWITCHES = {
     "switch": RpcSwitchDescription(
         key="switch",
@@ -203,6 +351,117 @@ RPC_SWITCHES = {
         method_off="cb_set",
         method_params_fn=lambda id, value: (id, value),
         entity_class=RpcCircuitBreakerSwitch,
+    ),
+    "autorecover_voltage_errors": RpcSwitchDescription(
+        key="switch",
+        sub_key="autorecover_voltage_errors",
+        translation_key="autorecover_voltage_errors",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "autorecover_voltage_errors" not in config[key]
+        ),
+        is_on=lambda config: bool(config.get("autorecover_voltage_errors")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcSwitchConfigSwitch,
+    ),
+    "in_locked": RpcSwitchDescription(
+        key="switch",
+        sub_key="in_locked",
+        translation_key="lock_physical_button",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: (
+            "in_locked" not in config[key]
+        ),
+        is_on=lambda config: bool(config.get("in_locked")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcSwitchConfigSwitch,
+    ),
+    "auto_on": RpcSwitchDescription(
+        key="switch",
+        sub_key="auto_on",
+        translation_key="auto_on",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        is_on=lambda config: bool(config.get("auto_on")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcSwitchConfigSwitch,
+    ),
+    "auto_off": RpcSwitchDescription(
+        key="switch",
+        sub_key="auto_off",
+        translation_key="auto_off",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        is_on=lambda config: bool(config.get("auto_off")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcSwitchConfigSwitch,
+    ),
+    "reverse": RpcSwitchDescription(
+        key="switch",
+        sub_key="reverse",
+        translation_key="reverse",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda status: True,
+        removal_condition=lambda config, _status, key: "reverse" not in config[key],
+        is_on=lambda config: bool(config.get("reverse")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcSwitchConfigSwitch,
+    ),
+    "plugs_ui_night_mode": RpcSwitchDescription(
+        key="plugs_ui",
+        translation_key="night_mode",
+        entity_category=EntityCategory.CONFIG,
+        is_on=lambda config: bool(
+            config.get("leds", {}).get("night_mode", {}).get("enable")
+        ),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcLedNightModeSwitch,
+    ),
+    "powerstrip_ui_night_mode": RpcSwitchDescription(
+        key="powerstrip_ui",
+        translation_key="night_mode",
+        entity_category=EntityCategory.CONFIG,
+        is_on=lambda config: bool(
+            config.get("leds", {}).get("night_mode", {}).get("enable")
+        ),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcLedNightModeSwitch,
+    ),
+    "eco_mode": RpcSwitchDescription(
+        key="sys",
+        translation_key="eco_mode",
+        entity_category=EntityCategory.CONFIG,
+        is_on=lambda config: bool(config.get("device", {}).get("eco_mode")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcEcoModeSwitch,
+    ),
+    "cloud": RpcSwitchDescription(
+        key="cloud",
+        translation_key="cloud_connection",
+        entity_category=EntityCategory.CONFIG,
+        is_on=lambda config: bool(config.get("enable")),
+        method_on="switch_set_config",
+        method_off="switch_set_config",
+        method_params_fn=lambda id, value: (id, value),
+        entity_class=RpcCloudSwitch,
     ),
     "boolean_generic": RpcSwitchDescription(
         key="boolean",

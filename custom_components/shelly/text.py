@@ -10,6 +10,7 @@ from homeassistant.components.text import (
     TextEntity,
     TextEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -37,6 +38,129 @@ class RpcTextDescription(RpcEntityDescription, TextEntityDescription):
     """Class to describe a RPC text entity."""
 
 
+class RpcText(ShellyRpcAttributeEntity, TextEntity):
+    """Represent a RPC text entity."""
+
+    entity_description: RpcTextDescription
+    attribute_value: str | None
+    _id: int
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcTextDescription,
+    ) -> None:
+        """Initialize sensor."""
+        super().__init__(coordinator, key, attribute, description)
+        self._attr_name = get_rpc_channel_name(coordinator.device, key)
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return value of sensor."""
+        return self.attribute_value
+
+    @rpc_call
+    @override
+    async def async_set_value(self, value: str) -> None:
+        """Change the value."""
+        await self.coordinator.device.text_set(self._id, value)
+
+
+class RpcDeviceNameText(RpcText):
+    """Represent the device name as configured on the device itself (Sys.device.name).
+
+    This is the name shown throughout Shelly's own web UI/app - distinct from
+    the friendly name assigned in Home Assistant.
+    """
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcTextDescription,
+    ) -> None:
+        """Initialize text."""
+        super().__init__(coordinator, key, attribute, description)
+        # RpcText.__init__ hardcodes _attr_name to the channel name, which
+        # doesn't apply to this device-level entity - delete it so
+        # translation_key based naming takes over (see switch.py's
+        # RpcSwitchConfigSwitch for why `del`, not `= None`, is required).
+        if hasattr(self, "_attr_name"):
+            del self._attr_name
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return value of sensor."""
+        # The device reports an unset name as `null`. Returning None here
+        # would make HA report the entity state as "unknown", which reads as
+        # if the device were literally named "unknown" - show an empty
+        # string instead so the UI displays a blank field.
+        return self.coordinator.device.config[self.key]["device"].get("name") or ""
+
+    @rpc_call
+    @override
+    async def async_set_value(self, value: str) -> None:
+        """Change the value."""
+        await self.call_rpc("Sys.SetConfig", {"config": {"device": {"name": value}}})
+        await self.async_refresh_config()
+
+
+class RpcSwitchNameText(RpcText):
+    """Represent a switch/output's own name (Switch.config.name).
+
+    This is the name of the physical output/channel itself, as configured on
+    the device (and shown throughout Shelly's own web UI/app) - distinct from
+    both the Home Assistant friendly name and the whole-device name exposed
+    by RpcDeviceNameText (Sys.device.name).
+    """
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcTextDescription,
+    ) -> None:
+        """Initialize text."""
+        super().__init__(coordinator, key, attribute, description)
+        # RpcText.__init__ hardcodes _attr_name via get_rpc_channel_name(),
+        # which returns None here for switches with more than one channel and
+        # no custom name set yet. An explicit None is not the same as leaving
+        # the attribute unset (see RpcSwitchConfigSwitch for why) - delete it
+        # so translation_key based naming takes over instead.
+        if hasattr(self, "_attr_name"):
+            del self._attr_name
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return value of sensor."""
+        # An unset output name is reported as `null` - show an empty string
+        # instead of None so the UI displays a blank field rather than the
+        # literal word "unknown" (mirrors RpcDeviceNameText).
+        return (
+            self.coordinator.device.config[self.key].get(
+                self.entity_description.sub_key
+            )
+            or ""
+        )
+
+    @rpc_call
+    @override
+    async def async_set_value(self, value: str) -> None:
+        """Change the value."""
+        await self.call_rpc(
+            "Switch.SetConfig",
+            {"id": self._id, "config": {self.entity_description.sub_key: value}},
+        )
+        await self.async_refresh_config()
+
+
 RPC_TEXT_ENTITIES: Final = {
     "text_generic": RpcTextDescription(
         key="text",
@@ -45,6 +169,20 @@ RPC_TEXT_ENTITIES: Final = {
             not is_view_for_platform(config, key, TEXT_DOMAIN)
         ),
         role=ROLE_GENERIC,
+    ),
+    "device_name": RpcTextDescription(
+        key="sys",
+        translation_key="device_name",
+        entity_category=EntityCategory.CONFIG,
+        entity_class=RpcDeviceNameText,
+    ),
+    "output_name": RpcTextDescription(
+        key="switch",
+        sub_key="name",
+        translation_key="output_name",
+        entity_category=EntityCategory.CONFIG,
+        supported=lambda _status: True,
+        entity_class=RpcSwitchNameText,
     ),
 }
 
@@ -86,34 +224,3 @@ def _async_setup_rpc_entry(
         virtual_text_ids,
         "text",
     )
-
-
-class RpcText(ShellyRpcAttributeEntity, TextEntity):
-    """Represent a RPC text entity."""
-
-    entity_description: RpcTextDescription
-    attribute_value: str | None
-    _id: int
-
-    def __init__(
-        self,
-        coordinator: ShellyRpcCoordinator,
-        key: str,
-        attribute: str,
-        description: RpcTextDescription,
-    ) -> None:
-        """Initialize sensor."""
-        super().__init__(coordinator, key, attribute, description)
-        self._attr_name = get_rpc_channel_name(coordinator.device, key)
-
-    @property
-    @override
-    def native_value(self) -> str | None:
-        """Return value of sensor."""
-        return self.attribute_value
-
-    @rpc_call
-    @override
-    async def async_set_value(self, value: str) -> None:
-        """Change the value."""
-        await self.coordinator.device.text_set(self._id, value)
