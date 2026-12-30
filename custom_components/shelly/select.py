@@ -199,6 +199,7 @@ class RpcLedModeSelect(RpcSelect):
 RPC_SELECT_ENTITIES: Final = {
     "initial_state": RpcSelectDescription(
         key="switch",
+        switch_only=True,
         sub_key="initial_state",
         translation_key="initial_state",
         options=["off", "on", "restore_last", "match_input"],

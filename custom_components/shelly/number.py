@@ -300,6 +300,7 @@ BLOCK_NUMBERS: dict[tuple[str, str], BlockNumberDescription] = {
 RPC_NUMBERS: Final = {
     "switch_power_limit": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="power_limit",
         translation_key="power_limit",
         device_class=NumberDeviceClass.POWER,
@@ -318,6 +319,7 @@ RPC_NUMBERS: Final = {
     ),
     "switch_voltage_limit": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="voltage_limit",
         translation_key="voltage_limit",
         device_class=NumberDeviceClass.VOLTAGE,
@@ -336,6 +338,7 @@ RPC_NUMBERS: Final = {
     ),
     "switch_undervoltage_limit": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="undervoltage_limit",
         translation_key="undervoltage_limit",
         device_class=NumberDeviceClass.VOLTAGE,
@@ -354,6 +357,7 @@ RPC_NUMBERS: Final = {
     ),
     "switch_current_limit": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="current_limit",
         translation_key="current_limit",
         device_class=NumberDeviceClass.CURRENT,
@@ -372,6 +376,7 @@ RPC_NUMBERS: Final = {
     ),
     "switch_auto_on_delay": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="auto_on_delay",
         translation_key="auto_on_delay",
         native_unit_of_measurement=UnitOfTime.SECONDS,
@@ -386,6 +391,7 @@ RPC_NUMBERS: Final = {
     ),
     "switch_auto_off_delay": RpcNumberDescription(
         key="switch",
+        switch_only=True,
         sub_key="auto_off_delay",
         translation_key="auto_off_delay",
         native_unit_of_measurement=UnitOfTime.SECONDS,

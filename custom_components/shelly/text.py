@@ -178,6 +178,7 @@ RPC_TEXT_ENTITIES: Final = {
     ),
     "output_name": RpcTextDescription(
         key="switch",
+        switch_only=True,
         sub_key="name",
         translation_key="output_name",
         entity_category=EntityCategory.CONFIG,

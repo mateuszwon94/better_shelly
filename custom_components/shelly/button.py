@@ -174,6 +174,7 @@ async def async_setup_entry(
             coordinator.mac,
             BUTTON_DOMAIN,
             virtual_button_component_ids,
+            "button",
         )
 
 
@@ -386,6 +387,7 @@ RPC_BUTTONS = {
     ),
     "switch_reset_counters": RpcButtonDescription(
         key="switch",
+        switch_only=True,
         translation_key="reset_energy_counters",
         entity_category=EntityCategory.CONFIG,
         removal_condition=lambda _config, status, key: "aenergy" not in status[key],

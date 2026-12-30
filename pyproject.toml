@@ -3,3 +3,7 @@ target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
